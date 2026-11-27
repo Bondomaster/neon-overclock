@@ -28,6 +28,7 @@ export const PALETTE = {
   cyan: '#00f0ff',
   cyanSoft: 'rgba(0, 240, 255, 0.28)',
   emerald: '#00ff9d',
+  lime: '#a3ff12',
   amber: '#ffb800',
   magenta: '#e879f9',
   crimson: '#ff3366',
@@ -63,7 +64,7 @@ export const NODE_BLUEPRINTS: Record<PlaceableNodeKind, NodeBlueprint> = {
     baseWireReach: 235,
     range: 315,
     tagline: 'Plasma Pulse',
-    description: 'Fires high-velocity plasma bolts. Supports Crits & Chain Lightning.'
+    description: 'Fires high-velocity plasma bolts. Supports Crits, Overcharge & Chain Lightning.'
   },
   amplifier: {
     kind: 'amplifier',
@@ -75,7 +76,7 @@ export const NODE_BLUEPRINTS: Record<PlaceableNodeKind, NodeBlueprint> = {
     baseWireReach: 235,
     range: 145,
     tagline: '+35% Aura Buff',
-    description: 'Boosts damage, fire rate, crit & yield of neighboring powered nodes.'
+    description: 'Boosts neighboring nodes & supercharges bullets passing through it.'
   },
   miner: {
     kind: 'miner',
@@ -99,7 +100,7 @@ export const NODE_BLUEPRINTS: Record<PlaceableNodeKind, NodeBlueprint> = {
     baseWireReach: 330,
     range: 225,
     tagline: '4-Port Relay',
-    description: 'Long-range 4-port power hub. Emits EMP slow arcs & boosts linked turrets.'
+    description: 'Long-range 4-port power hub. Emits EMP slow arcs & refracts linked bolts.'
   }
 };
 
@@ -124,7 +125,12 @@ export const OVERCLOCK_BASE_COSTS: Record<1 | 2, number> = {
   2: 115
 };
 
+/**
+ * Includes all 12 original core upgrades PLUS 12 visual/mechanical Synergy upgrades.
+ * Existing SaveDataV1 files automatically preserve all original levels and default new IDs to 0.
+ */
 export const ALL_UPGRADE_IDS: UpgradeId[] = [
+  // Original 12 Core Upgrades
   'fireRate',
   'damage',
   'chainLightning',
@@ -136,5 +142,18 @@ export const ALL_UPGRADE_IDS: UpgradeId[] = [
   'passiveIncome',
   'bitMultiplier',
   'coreHp',
-  'coreNova'
+  'coreNova',
+  // 12 Visual & Mechanical Synergy Upgrades
+  'ampOvercharge',
+  'critMissiles',
+  'chainStorm',
+  'wireLaser',
+  'splitterPrism',
+  'ampSupernova',
+  'magnetVortex',
+  'minerDrones',
+  'bitDetonation',
+  'coreOrbitals',
+  'novaStun',
+  'overclockBeam'
 ];

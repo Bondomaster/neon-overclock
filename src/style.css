@@ -146,6 +146,13 @@ body {
   box-shadow: 0 0 14px rgba(255, 184, 0, 0.36);
 }
 
+.icon-btn.speed-active {
+  border-color: var(--amber);
+  background: rgba(255, 184, 0, 0.22);
+  color: #ffe28a;
+  box-shadow: 0 0 14px rgba(255, 184, 0, 0.42);
+}
+
 .badge-count {
   background: rgba(255, 184, 0, 0.2);
   border: 1px solid rgba(255, 184, 0, 0.5);
@@ -358,6 +365,59 @@ body {
   grid-template-columns: repeat(2, 1fr);
   gap: 0.65em;
   margin-bottom: 1.1em;
+}
+
+.stats-grid.three-col {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.52em;
+  margin-bottom: 0.78em;
+}
+
+.dmg-breakdown {
+  background: rgba(5, 12, 26, 0.88);
+  border: 1px solid rgba(0, 240, 255, 0.22);
+  border-radius: 5px;
+  padding: 0.65em 0.9em;
+}
+
+.dmg-breakdown-title {
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+  margin-bottom: 0.5em;
+  font-weight: 800;
+}
+
+.dmg-bar-row {
+  margin-bottom: 0.42em;
+}
+
+.dmg-bar-row:last-child {
+  margin-bottom: 0;
+}
+
+.dmg-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  color: var(--text-muted);
+  margin-bottom: 0.2em;
+}
+
+.dmg-bar-track {
+  width: 100%;
+  height: 0.46em;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.dmg-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.35s ease-out;
 }
 
 .stat-cell {

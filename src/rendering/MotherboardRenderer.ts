@@ -6,24 +6,33 @@ import {
   UPGRADE_DEFINITIONS,
   UPGRADE_MAP
 } from '../config/upgrades';
-import { dist, formatCompactNumber } from '../core/MathUtils';
+import { dist, formatCompactNumber, lerp } from '../core/MathUtils';
 import type { FloatingTextPool } from '../effects/FloatingTextPool';
 import type { ParticlePool } from '../effects/ParticlePool';
 import type { SaveDataV1, UpgradeDefinition, UpgradeId } from '../types/game';
 
-const NODE_RADIUS = 44;
+const CORE_CHIP_RADIUS = 33;
+const SYNERGY_CHIP_RADIUS = 36;
 
 /**
- * Procedural Canvas 2D renderer and hit-tester for the interactive PCB Motherboard Skill Tree.
+ * Procedural Canvas 2D renderer and hit-tester for the 24-node interactive PCB Motherboard
+ * (12 Core Upgrades + 12 distinct visual Synergy Upgrades) with smooth animated tooltips.
  */
 export class MotherboardRenderer {
   private animTime = 0;
   public hoveredId: UpgradeId | null = null;
 
+  // Smooth hover tooltip interpolation
+  private tooltipAlpha = 0;
+  private tooltipX = 0;
+  private tooltipY = 0;
+  private lastTooltipId: UpgradeId | null = null;
+
   public hitTest(x: number, y: number): UpgradeDefinition | null {
     for (let i = 0; i < UPGRADE_DEFINITIONS.length; i++) {
       const def = UPGRADE_DEFINITIONS[i];
-      if (dist(x, y, def.x, def.y) <= NODE_RADIUS + 8) {
+      const hitR = (def.isSynergy ? SYNERGY_CHIP_RADIUS : CORE_CHIP_RADIUS) + 8;
+      if (dist(x, y, def.x, def.y) <= hitR) {
         return def;
       }
     }
@@ -55,9 +64,7 @@ export class MotherboardRenderer {
     particles.render(ctx);
     floatingText.render(ctx);
 
-    if (this.hoveredId) {
-      this.drawTooltipCard(ctx, UPGRADE_MAP[this.hoveredId], save);
-    }
+    this.drawSmoothTooltipCard(ctx, save, Math.max(dt, 1 / 60));
   }
 
   private drawPcbBackground(ctx: CanvasRenderingContext2D): void {
@@ -75,7 +82,6 @@ export class MotherboardRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
 
-    // Solder pad dot grid
     ctx.fillStyle = 'rgba(0, 240, 255, 0.08)';
     for (let x = 48; x < VIRTUAL_WIDTH; x += 48) {
       for (let y = 112; y < VIRTUAL_HEIGHT - 96; y += 48) {
@@ -83,41 +89,49 @@ export class MotherboardRenderer {
       }
     }
 
-    // Outer PCB mounting frame
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.22)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(42, 108, VIRTUAL_WIDTH - 84, VIRTUAL_HEIGHT - 210);
+    ctx.strokeRect(36, 102, VIRTUAL_WIDTH - 72, VIRTUAL_HEIGHT - 196);
   }
 
   private drawHeader(ctx: CanvasRenderingContext2D, save: SaveDataV1): void {
     ctx.save();
     ctx.fillStyle = 'rgba(5, 11, 24, 0.94)';
-    ctx.fillRect(0, 0, VIRTUAL_WIDTH, 88);
+    ctx.fillRect(0, 0, VIRTUAL_WIDTH, 86);
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.32)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(0, 88);
-    ctx.lineTo(VIRTUAL_WIDTH, 88);
+    ctx.moveTo(0, 86);
+    ctx.lineTo(VIRTUAL_WIDTH, 86);
     ctx.stroke();
+
+    // Count active synergy unlocks
+    let activeSynergies = 0;
+    for (let i = 0; i < UPGRADE_DEFINITIONS.length; i++) {
+      const def = UPGRADE_DEFINITIONS[i];
+      if (def.isSynergy && (save.upgrades[def.id] ?? 0) > 0) {
+        activeSynergies++;
+      }
+    }
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = "900 28px 'JetBrains Mono', Consolas, monospace";
+    ctx.font = "900 26px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.cyan;
-    ctx.fillText('MOTHERBOARD // PERMANENT UPGRADES', 44, 34);
+    ctx.fillText('MOTHERBOARD // CORE & SYNERGY SKILL TREE', 40, 32);
 
     ctx.font = "600 13px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.textMuted;
     ctx.fillText(
-      `CLICK ANY UNLOCKED CHIP TO INSTALL WITH DATA BITS  •  RUNS COMPLETED: ${save.stats.runsWon}/${save.stats.runsPlayed}`,
-      44,
-      64
+      `DIAMOND CHIPS = VISUAL SYNERGIES (${activeSynergies}/12 ACTIVE)  •  VICTORIES: ${save.stats.runsWon}/${save.stats.runsPlayed}`,
+      40,
+      62
     );
 
     // Data Bits Wallet Pill
-    const wx = 930;
-    const wy = 16;
-    const ww = 290;
+    const wx = 965;
+    const wy = 15;
+    const ww = 285;
     const wh = 56;
     ctx.fillStyle = 'rgba(0, 255, 157, 0.1)';
     ctx.fillRect(wx, wy, ww, wh);
@@ -137,21 +151,21 @@ export class MotherboardRenderer {
 
   private drawBranchLabels(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.font = "900 15px 'JetBrains Mono', Consolas, monospace";
-    ctx.globalAlpha = 0.65;
+    ctx.font = "900 14px 'JetBrains Mono', Consolas, monospace";
+    ctx.globalAlpha = 0.68;
     ctx.textBaseline = 'middle';
 
     ctx.textAlign = 'left';
     ctx.fillStyle = PALETTE.cyan;
-    ctx.fillText('// OFFENSE BUS', 84, 152);
+    ctx.fillText('// OFFENSE BUS + SYNERGIES', 58, 130);
     ctx.fillStyle = PALETTE.emerald;
-    ctx.fillText('// ECONOMY BUS', 84, 868);
+    ctx.fillText('// ECONOMY BUS + SYNERGIES', 58, 938);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.magenta;
-    ctx.fillText('NETWORK BUS //', VIRTUAL_WIDTH - 84, 152);
+    ctx.fillText('NETWORK BUS + SYNERGIES //', VIRTUAL_WIDTH - 58, 130);
     ctx.fillStyle = PALETTE.amber;
-    ctx.fillText('DEFENSE BUS //', VIRTUAL_WIDTH - 84, 868);
+    ctx.fillText('DEFENSE BUS + SYNERGIES //', VIRTUAL_WIDTH - 58, 938);
     ctx.restore();
   }
 
@@ -166,7 +180,6 @@ export class MotherboardRenderer {
       const unlocked = isUpgradeUnlocked(def, save.upgrades);
       const level = save.upgrades[def.id] ?? 0;
 
-      // Orthogonal + 45° chamfered PCB trace path
       const midX = parent.x + (def.x - parent.x) * 0.5;
       const pts = [
         { x: parent.x, y: parent.y },
@@ -183,29 +196,28 @@ export class MotherboardRenderer {
 
       if (level > 0) {
         ctx.strokeStyle = `${def.color}38`;
-        ctx.lineWidth = 10;
+        ctx.lineWidth = def.isSynergy ? 11 : 9;
         ctx.stroke();
 
         ctx.strokeStyle = def.color;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = def.isSynergy ? 3.5 : 2.8;
         ctx.stroke();
 
-        // Traveling signal bead along active PCB trace
-        const pulseT = (this.animTime * 0.45 + i * 0.17) % 1;
+        const pulseT = (this.animTime * 0.48 + i * 0.13) % 1;
         const pos = this.samplePolyline(pts, pulseT);
         ctx.fillStyle = PALETTE.white;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 4, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, 3.6, 0, Math.PI * 2);
         ctx.fill();
       } else if (unlocked) {
         ctx.strokeStyle = `${def.color}55`;
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([8, 6]);
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 6]);
         ctx.stroke();
         ctx.setLineDash([]);
       } else {
-        ctx.strokeStyle = 'rgba(100, 120, 150, 0.22)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(100, 120, 150, 0.2)';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
       }
     }
@@ -218,28 +230,26 @@ export class MotherboardRenderer {
     ctx.save();
     ctx.translate(x, y);
 
-    const grad = ctx.createRadialGradient(0, 0, 12, 0, 0, 100);
-    grad.addColorStop(0, 'rgba(0, 240, 255, 0.35)');
+    const grad = ctx.createRadialGradient(0, 0, 10, 0, 0, 88);
+    grad.addColorStop(0, 'rgba(0, 240, 255, 0.36)');
     grad.addColorStop(1, 'rgba(0, 240, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(0, 0, 100, 0, Math.PI * 2);
+    ctx.arc(0, 0, 88, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rotating ring
     ctx.beginPath();
-    ctx.arc(0, 0, 68, 0, Math.PI * 2);
+    ctx.arc(0, 0, 60, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.38)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([12, 10]);
-    ctx.lineDashOffset = -this.animTime * 26;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -this.animTime * 24;
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Octagon CPU Socket
     ctx.shadowColor = PALETTE.cyan;
     ctx.shadowBlur = 20;
-    this.traceOctagon(ctx, 56);
+    this.tracePolygon(ctx, 8, 48, Math.PI / 8);
     ctx.fillStyle = '#081830';
     ctx.fill();
     ctx.strokeStyle = PALETTE.cyan;
@@ -249,12 +259,12 @@ export class MotherboardRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = "900 18px 'JetBrains Mono', Consolas, monospace";
+    ctx.font = "900 17px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText('CPU', 0, -9);
-    ctx.font = "800 12px 'JetBrains Mono', Consolas, monospace";
+    ctx.fillText('CPU', 0, -8);
+    ctx.font = "800 11px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.cyan;
-    ctx.fillText('OVERCLOCK', 0, 12);
+    ctx.fillText('OVERCLOCK', 0, 11);
 
     ctx.restore();
   }
@@ -268,86 +278,113 @@ export class MotherboardRenderer {
       const cost = isMax ? 0 : getUpgradeCost(def, level);
       const affordable = unlocked && !isMax && save.dataBits >= cost;
       const isHovered = this.hoveredId === def.id;
+      const r = def.isSynergy ? SYNERGY_CHIP_RADIUS : CORE_CHIP_RADIUS;
 
       ctx.save();
       ctx.translate(def.x, def.y);
 
-      // Affordable shimmering pulse ring
+      // Affordable shimmering ring
       if (affordable) {
         const pulse = 0.55 + 0.45 * Math.sin(this.animTime * 5 + i);
         ctx.beginPath();
-        ctx.arc(0, 0, NODE_RADIUS + 8 + pulse * 4, 0, Math.PI * 2);
-        ctx.strokeStyle = `${def.color}${Math.round((0.35 + pulse * 0.45) * 255)
+        ctx.arc(0, 0, r + 7 + pulse * 3.5, 0, Math.PI * 2);
+        ctx.strokeStyle = `${def.color}${Math.round((0.32 + pulse * 0.48) * 255)
           .toString(16)
           .padStart(2, '0')}`;
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
       }
 
       if (isHovered) {
-        ctx.scale(1.08, 1.08);
+        ctx.scale(1.1, 1.1);
       }
 
-      // Chip pins
-      ctx.strokeStyle = unlocked ? `${def.color}88` : 'rgba(95, 112, 138, 0.25)';
-      ctx.lineWidth = 2;
-      for (let p = -18; p <= 18; p += 12) {
-        ctx.beginPath();
-        ctx.moveTo(p, -NODE_RADIUS - 5);
-        ctx.lineTo(p, NODE_RADIUS + 5);
-        ctx.moveTo(-NODE_RADIUS - 5, p);
-        ctx.lineTo(NODE_RADIUS + 5, p);
+      if (def.isSynergy) {
+        // Distinct Glowing Diamond-Hex Synergy Housing!
+        if (unlocked && (level > 0 || isHovered)) {
+          ctx.shadowColor = def.color;
+          ctx.shadowBlur = isHovered ? 24 : 14;
+        }
+        this.tracePolygon(ctx, 4, r + 3, 0);
+        ctx.fillStyle = !unlocked ? '#0b101d' : level > 0 ? '#111e38' : '#0a1428';
+        ctx.fill();
+        ctx.strokeStyle = !unlocked
+          ? 'rgba(115, 130, 155, 0.32)'
+          : isMax
+            ? PALETTE.emerald
+            : affordable || level > 0
+              ? def.color
+              : `${def.color}70`;
+        ctx.lineWidth = isHovered ? 3.2 : 2.5;
         ctx.stroke();
-      }
+        ctx.shadowBlur = 0;
 
-      // Chip housing
-      if (unlocked && (level > 0 || isHovered)) {
-        ctx.shadowColor = def.color;
-        ctx.shadowBlur = isHovered ? 22 : 12;
+        // Inner synergy diamond trim
+        this.tracePolygon(ctx, 4, r - 6, 0);
+        ctx.strokeStyle = unlocked ? `${def.color}55` : 'rgba(115, 130, 155, 0.16)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        // Classic Octagonal Core Chip with PCB pins
+        ctx.strokeStyle = unlocked ? `${def.color}88` : 'rgba(95, 112, 138, 0.25)';
+        ctx.lineWidth = 1.8;
+        for (let p = -14; p <= 14; p += 14) {
+          ctx.beginPath();
+          ctx.moveTo(p, -r - 4);
+          ctx.lineTo(p, r + 4);
+          ctx.moveTo(-r - 4, p);
+          ctx.lineTo(r + 4, p);
+          ctx.stroke();
+        }
+
+        if (unlocked && (level > 0 || isHovered)) {
+          ctx.shadowColor = def.color;
+          ctx.shadowBlur = isHovered ? 20 : 10;
+        }
+        this.tracePolygon(ctx, 8, r, Math.PI / 8);
+        ctx.fillStyle = !unlocked
+          ? '#0a101d'
+          : isMax
+            ? '#0b2220'
+            : level > 0
+              ? '#0c1c36'
+              : '#091428';
+        ctx.fill();
+        ctx.strokeStyle = !unlocked
+          ? 'rgba(110, 126, 150, 0.32)'
+          : isMax
+            ? PALETTE.emerald
+            : affordable || level > 0
+              ? def.color
+              : `${def.color}66`;
+        ctx.lineWidth = isHovered ? 3 : 2.2;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
       }
-      this.traceOctagon(ctx, NODE_RADIUS);
-      ctx.fillStyle = !unlocked
-        ? '#0a101d'
-        : isMax
-          ? '#0b2220'
-          : level > 0
-            ? '#0c1c36'
-            : '#091428';
-      ctx.fill();
-      ctx.strokeStyle = !unlocked
-        ? 'rgba(110, 126, 150, 0.32)'
-        : isMax
-          ? PALETTE.emerald
-          : affordable || level > 0
-            ? def.color
-            : `${def.color}66`;
-      ctx.lineWidth = isHovered ? 3.2 : 2.4;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
 
       // Icon glyph
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = "900 22px 'JetBrains Mono', Consolas, monospace";
+      ctx.font = `900 ${def.isSynergy ? 20 : 18}px 'JetBrains Mono', Consolas, monospace`;
       ctx.fillStyle = !unlocked ? 'rgba(120, 136, 160, 0.45)' : isMax ? PALETTE.emerald : def.color;
-      ctx.fillText(def.icon, 0, -6);
+      ctx.fillText(def.icon, 0, -5);
 
-      // Level indicator inside chip
-      ctx.font = "800 12px 'JetBrains Mono', Consolas, monospace";
+      // Level readout inside chip
+      ctx.font = "800 11px 'JetBrains Mono', Consolas, monospace";
       ctx.fillStyle = unlocked ? PALETTE.white : PALETTE.textMuted;
-      ctx.fillText(`${level}/${def.maxLevel}`, 0, 19);
+      ctx.fillText(`${level}/${def.maxLevel}`, 0, 14);
 
       // Name label above chip
-      ctx.font = "800 14px 'JetBrains Mono', Consolas, monospace";
-      ctx.fillStyle = unlocked ? PALETTE.textMain : 'rgba(127, 155, 184, 0.48)';
-      ctx.fillText(def.name.toUpperCase(), 0, -NODE_RADIUS - 18);
+      ctx.font = "800 11px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = unlocked ? (def.isSynergy ? def.color : PALETTE.textMain) : 'rgba(127, 155, 184, 0.45)';
+      ctx.fillText(
+        `${def.isSynergy ? '★ ' : ''}${def.name.toUpperCase()}`,
+        0,
+        -r - 13
+      );
 
       // Cost / status badge below chip
-      const badgeText = !unlocked
-        ? 'LOCKED'
-        : isMax
-          ? 'MAXED'
-          : `${formatCompactNumber(cost)} ◆`;
+      const badgeText = !unlocked ? 'LOCKED' : isMax ? 'MAXED' : `${formatCompactNumber(cost)} ◆`;
       const badgeColor = !unlocked
         ? PALETTE.textMuted
         : isMax
@@ -356,44 +393,76 @@ export class MotherboardRenderer {
             ? PALETTE.emerald
             : PALETTE.crimson;
 
-      ctx.font = "900 13px 'JetBrains Mono', Consolas, monospace";
-      const bw = Math.max(76, ctx.measureText(badgeText).width + 18);
+      ctx.font = "900 11px 'JetBrains Mono', Consolas, monospace";
+      const bw = Math.max(62, ctx.measureText(badgeText).width + 14);
       ctx.fillStyle = 'rgba(5, 10, 22, 0.94)';
-      ctx.fillRect(-bw * 0.5, NODE_RADIUS + 8, bw, 22);
+      ctx.fillRect(-bw * 0.5, r + 6, bw, 19);
       ctx.strokeStyle = `${badgeColor}88`;
-      ctx.lineWidth = 1.3;
-      ctx.strokeRect(-bw * 0.5, NODE_RADIUS + 8, bw, 22);
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(-bw * 0.5, r + 6, bw, 19);
       ctx.fillStyle = badgeColor;
-      ctx.fillText(badgeText, 0, NODE_RADIUS + 19);
+      ctx.fillText(badgeText, 0, r + 15.5);
 
       ctx.restore();
     }
   }
 
-  private drawTooltipCard(
+  private drawSmoothTooltipCard(
     ctx: CanvasRenderingContext2D,
-    def: UpgradeDefinition,
-    save: SaveDataV1
+    save: SaveDataV1,
+    dt: number
   ): void {
+    const fadeSpeed = 10;
+    if (this.hoveredId) {
+      this.lastTooltipId = this.hoveredId;
+      this.tooltipAlpha = Math.min(1, this.tooltipAlpha + dt * fadeSpeed);
+    } else {
+      this.tooltipAlpha = Math.max(0, this.tooltipAlpha - dt * fadeSpeed * 1.2);
+      if (this.tooltipAlpha <= 0.01) {
+        this.lastTooltipId = null;
+        return;
+      }
+    }
+
+    if (!this.lastTooltipId) return;
+    const def = UPGRADE_MAP[this.lastTooltipId];
     const level = save.upgrades[def.id] ?? 0;
     const unlocked = isUpgradeUnlocked(def, save.upgrades);
     const isMax = level >= def.maxLevel;
     const cost = isMax ? 0 : getUpgradeCost(def, level);
     const affordable = unlocked && !isMax && save.dataBits >= cost;
 
-    const cardW = 368;
-    const cardH = 186;
-    let tx = def.x + 68;
-    let ty = def.y - cardH * 0.5;
-    if (tx + cardW > VIRTUAL_WIDTH - 48) {
-      tx = def.x - cardW - 68;
+    const cardW = 396;
+    const cardH = def.isSynergy ? 226 : 198;
+    let desiredX = def.x + 62;
+    let desiredY = def.y - cardH * 0.5;
+    if (desiredX + cardW > VIRTUAL_WIDTH - 42) {
+      desiredX = def.x - cardW - 62;
     }
-    if (ty < 108) ty = 108;
-    if (ty + cardH > VIRTUAL_HEIGHT - 110) ty = VIRTUAL_HEIGHT - 110 - cardH;
+    if (desiredY < 104) desiredY = 104;
+    if (desiredY + cardH > VIRTUAL_HEIGHT - 102) desiredY = VIRTUAL_HEIGHT - 102 - cardH;
+
+    if (this.tooltipAlpha < 0.2) {
+      this.tooltipX = desiredX;
+      this.tooltipY = desiredY + 10;
+    } else {
+      const f = Math.min(1, dt * 18);
+      this.tooltipX = lerp(this.tooltipX, desiredX, f);
+      this.tooltipY = lerp(this.tooltipY, desiredY, f);
+    }
+
+    const tx = this.tooltipX;
+    const ty = this.tooltipY + (1 - this.tooltipAlpha) * 8;
 
     ctx.save();
+    ctx.globalAlpha = this.tooltipAlpha;
+
+    ctx.shadowColor = def.color;
+    ctx.shadowBlur = 18;
     ctx.fillStyle = 'rgba(6, 13, 28, 0.97)';
     ctx.fillRect(tx, ty, cardW, cardH);
+    ctx.shadowBlur = 0;
+
     ctx.strokeStyle = def.color;
     ctx.lineWidth = 2;
     ctx.strokeRect(tx, ty, cardW, cardH);
@@ -401,44 +470,66 @@ export class MotherboardRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
+    let cursorY = ty + 24;
+
+    if (def.isSynergy && def.synergyTag) {
+      ctx.fillStyle = `${def.color}28`;
+      ctx.fillRect(tx + 18, ty + 14, 198, 20);
+      ctx.strokeStyle = `${def.color}88`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tx + 18, ty + 14, 198, 20);
+      ctx.font = "900 10px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = def.color;
+      ctx.fillText(`★ SYNERGY // ${def.synergyTag}`, tx + 24, ty + 24);
+      cursorY = ty + 52;
+    }
+
     ctx.font = "900 18px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = def.color;
-    ctx.fillText(def.name.toUpperCase(), tx + 18, ty + 28);
+    ctx.fillText(def.name.toUpperCase(), tx + 18, cursorY);
 
     ctx.textAlign = 'right';
     ctx.font = "800 13px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(`LVL ${level} / ${def.maxLevel}`, tx + cardW - 18, ty + 28);
+    ctx.fillText(`LVL ${level} / ${def.maxLevel}`, tx + cardW - 18, cursorY);
+
+    // Visual level bar pips
+    const pipW = Math.min(26, (cardW - 36 - (def.maxLevel - 1) * 4) / def.maxLevel);
+    for (let k = 0; k < def.maxLevel; k++) {
+      ctx.fillStyle = k < level ? def.color : 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(tx + 18 + k * (pipW + 4), cursorY + 14, pipW, 4);
+    }
 
     ctx.textAlign = 'left';
     ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = PALETTE.textMuted;
-    this.drawWrappedLine(ctx, def.shortDesc, tx + 18, ty + 58, cardW - 36, 18);
+    const descEndY = this.drawWrappedLine(ctx, def.shortDesc, tx + 18, cursorY + 36, cardW - 36, 17);
 
-    ctx.font = "800 13px 'JetBrains Mono', Consolas, monospace";
+    const statY = Math.max(cursorY + 86, descEndY + 10);
+    ctx.font = "800 12px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = PALETTE.textMain;
-    ctx.fillText(`CURRENT: ${def.formatValue(level)}`, tx + 18, ty + 108);
+    ctx.fillText(`CURRENT: ${def.formatValue(level)}`, tx + 18, statY);
 
     if (!isMax) {
       ctx.fillStyle = PALETTE.emerald;
-      ctx.fillText(`NEXT:    ${def.formatValue(level + 1)}`, tx + 18, ty + 132);
+      ctx.fillText(`NEXT:    ${def.formatValue(level + 1)}`, tx + 18, statY + 21);
     }
 
-    // Bottom CTA status
     ctx.font = "900 13px 'JetBrains Mono', Consolas, monospace";
+    const footerY = ty + cardH - 20;
     if (!unlocked && def.parentId) {
       const parentName = UPGRADE_MAP[def.parentId].name.toUpperCase();
       ctx.fillStyle = PALETTE.crimson;
-      ctx.fillText(`REQUIRES ${parentName} LVL 1`, tx + 18, ty + 162);
+      ctx.fillText(`REQUIRES ${parentName} LVL 1`, tx + 18, footerY);
     } else if (isMax) {
       ctx.fillStyle = PALETTE.emerald;
-      ctx.fillText('★ MAXIMUM OVERCLOCK INSTALLED', tx + 18, ty + 162);
+      ctx.fillText('★ MAXIMUM OVERCLOCK INSTALLED', tx + 18, footerY);
     } else if (affordable) {
       ctx.fillStyle = PALETTE.emerald;
-      ctx.fillText(`CLICK TO INSTALL (${formatCompactNumber(cost)} ◆)`, tx + 18, ty + 162);
+      ctx.fillText(`CLICK TO INSTALL (${formatCompactNumber(cost)} ◆)`, tx + 18, footerY);
     } else {
       ctx.fillStyle = PALETTE.crimson;
-      ctx.fillText(`NEED ${formatCompactNumber(cost)} ◆ DATA BITS`, tx + 18, ty + 162);
+      ctx.fillText(`NEED ${formatCompactNumber(cost)} ◆ DATA BITS`, tx + 18, footerY);
     }
 
     ctx.restore();
@@ -451,7 +542,7 @@ export class MotherboardRenderer {
     y: number,
     maxWidth: number,
     lineHeight: number
-  ): void {
+  ): number {
     const words = text.split(' ');
     let line = '';
     let cy = y;
@@ -465,7 +556,11 @@ export class MotherboardRenderer {
         line = test;
       }
     }
-    if (line) ctx.fillText(line, x, cy);
+    if (line) {
+      ctx.fillText(line, x, cy);
+      cy += lineHeight;
+    }
+    return cy;
   }
 
   private samplePolyline(pts: { x: number; y: number }[], t: number): { x: number; y: number } {
@@ -490,12 +585,17 @@ export class MotherboardRenderer {
     return pts[pts.length - 1];
   }
 
-  private traceOctagon(ctx: CanvasRenderingContext2D, r: number): void {
+  private tracePolygon(
+    ctx: CanvasRenderingContext2D,
+    sides: number,
+    radius: number,
+    rotation = 0
+  ): void {
     ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = Math.PI / 8 + (i * Math.PI * 2) / 8;
-      const px = Math.cos(a) * r;
-      const py = Math.sin(a) * r;
+    for (let i = 0; i < sides; i++) {
+      const a = rotation + (i * Math.PI * 2) / sides;
+      const px = Math.cos(a) * radius;
+      const py = Math.sin(a) * radius;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }

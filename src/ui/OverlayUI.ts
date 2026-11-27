@@ -7,7 +7,8 @@ export interface OverlayCallbacks {
   onOpenMotherboard: () => void;
   onReturnTitle: () => void;
   onTogglePause: () => void;
-  onAbortRunToMotherboard: () => void;
+  onToggleSpeed: () => void;
+  onAbortRunToSummary: () => void;
   onToggleFullscreen: () => void;
   onQuitToDesktop: () => void;
   onSettingsChanged: (settings: AudioSettings) => void;
@@ -19,6 +20,7 @@ export interface OverlayViewModel {
   screen: ScreenState;
   paused: boolean;
   pauseReason: string | null;
+  timeScale: 1 | 2;
   isDesktop: boolean;
   isFullscreen: boolean;
   platformName: string;
@@ -28,8 +30,8 @@ export interface OverlayViewModel {
 
 /**
  * Lightweight, accessible DOM overlay layer pinned inside the 16:9 letterboxed stage.
- * Handles Title, Summary, Motherboard CTA bar, Settings (volume sliders), Achievements,
- * Pause modal, Fullscreen toggle, and conditional Desktop Quit button.
+ * Handles Title, detailed Post-Run Stats Summary, Motherboard CTA bar, Settings sliders,
+ * Achievements drawer, 1x/2x Speed toggle, Pause modal, and conditional Desktop Quit button.
  */
 export class OverlayUI {
   private readonly root: HTMLElement;
@@ -66,10 +68,8 @@ export class OverlayUI {
     this.lastModel = model;
     this.root.innerHTML = '';
 
-    // 1. Always-present Top-Right Utility Controls
     this.root.appendChild(this.buildUtilityBar(model));
 
-    // 2. Primary Screen UI
     if (model.screen === 'title') {
       this.root.appendChild(this.buildTitleOverlay(model));
     } else if (model.screen === 'summary' && model.lastSummary) {
@@ -78,12 +78,10 @@ export class OverlayUI {
       this.root.appendChild(this.buildMotherboardFooter(model));
     }
 
-    // 3. Active Pause Overlay (during active run when no modal covers it)
     if (model.screen === 'playing' && model.paused && this.activeModal === 'none') {
       this.root.appendChild(this.buildPauseOverlay(model));
     }
 
-    // 4. Settings / Achievements Modals
     if (this.activeModal === 'settings') {
       this.root.appendChild(this.buildSettingsModal(model));
     } else if (this.activeModal === 'achievements') {
@@ -96,10 +94,22 @@ export class OverlayUI {
     bar.className = 'utility-bar';
 
     if (model.screen === 'playing') {
+      const speedBtn = this.makeIconBtn(
+        model.timeScale === 2 ? '» 2X' : '▶ 1X',
+        model.timeScale === 2 ? 'speed-active' : '',
+        () => {
+          this.callbacks.onPlayClick();
+          this.callbacks.onToggleSpeed();
+        }
+      );
+      speedBtn.title = 'Toggle 1x / 2x Speed (Space cycles 1x → 2x → Pause)';
+      bar.appendChild(speedBtn);
+
       const pauseBtn = this.makeIconBtn(model.paused ? '▶ RESUME' : '❚❚ PAUSE', '', () => {
         this.callbacks.onPlayClick();
         this.callbacks.onTogglePause();
       });
+      pauseBtn.title = 'Pause / Resume (P or Space)';
       bar.appendChild(pauseBtn);
     }
 
@@ -132,7 +142,6 @@ export class OverlayUI {
     fsBtn.title = 'Toggle Fullscreen (F)';
     bar.appendChild(fsBtn);
 
-    // Strictly hidden on Web; shown automatically when Tauri v2 or Electron is detected
     if (model.isDesktop) {
       const quitBtn = this.makeIconBtn('⏻ QUIT', 'danger', () => {
         this.callbacks.onPlayClick();
@@ -157,21 +166,21 @@ export class OverlayUI {
       <div class="eyebrow">Incremental Node Roguelike // 60 FPS Zero-Asset Engine</div>
       <h1 class="game-title">NEON OVERCLOCK</h1>
       <p class="subtitle">
-        Deploy energy nodes onto the tactical grid, wire them to your CPU Core, purge encroaching malware swarms for 3 minutes, and evolve your Motherboard between runs.
+        Build an electrified motherboard grid, survive the 0:45 Mini-Bug Swarm and 1:30 Armored Elites, defeat the 3:00 Multi-Phase Omega Boss, and unlock 12 visual Synergy Upgrades.
       </p>
       <div class="btn-row" id="title-actions"></div>
       <div class="tips-grid">
         <div class="tip-box">
-          <strong>01 // DEPLOY &amp; WIRE</strong>
-          <span>Drag Turrets, Amplifiers, Miners &amp; Splitters onto tiles, then drag power wires from the Core.</span>
+          <strong>01 // QUICK-BUILD [1-4]</strong>
+          <span>Hover any empty grid tile and press <b>1–4</b> to instant-build, or drag cards from the dock and wire from the Core.</span>
         </div>
         <div class="tip-box">
-          <strong>02 // HOVER DATA BITS</strong>
-          <span>Sweep your cursor over dropped Data Bits to vacuum them in and fuel your permanent upgrades.</span>
+          <strong>02 // SPEED &amp; TOOLTIPS</strong>
+          <span>Press <b>Space</b> to cycle <b>1x → 2x → Pause</b>. Hover any node or card to inspect live DPS math &amp; active synergies.</span>
         </div>
         <div class="tip-box">
-          <strong>03 // OVERCLOCK LOOP</strong>
-          <span>Survive 3:00 or breach trying, then upgrade Fire Rate, Chain Lightning, Multi-Wire &amp; Magnet on the PCB.</span>
+          <strong>03 // 12 SYNERGY CHIPS</strong>
+          <span>Unlock diamond PCB Synergy chips: Overcharge Amplifier pulses, Crit Homing Missiles, Laser Wires, Aegis Blades &amp; more.</span>
         </div>
       </div>
       <div class="meta-strip">
@@ -222,41 +231,95 @@ export class OverlayUI {
     wrap.className = 'screen-overlay';
 
     const card = document.createElement('div');
-    card.className = 'panel-card';
+    card.className = 'panel-card wide';
+
+    const critRatePct =
+      summary.totalShotsHit > 0
+        ? ((summary.critsLanded / summary.totalShotsHit) * 100).toFixed(1)
+        : '0.0';
+
+    const totalDmg = Math.max(1, summary.totalDamageDealt);
+    const breakdownRows = [
+      { label: 'TURRETS', val: summary.damageBreakdown.turrets, color: '#00f0ff' },
+      { label: 'SYNERGIES (OVERCHARGE / MISSILES / BEAMS)', val: summary.damageBreakdown.synergies, color: '#ffb800' },
+      { label: 'CHAIN LIGHTNING', val: summary.damageBreakdown.chain, color: '#6ee7ff' },
+      { label: 'CPU CORE & SPLITTERS', val: summary.damageBreakdown.coreAndSplitters, color: '#e879f9' }
+    ];
+
+    const breakdownHtml = breakdownRows
+      .map((row) => {
+        const pct = Math.round((row.val / totalDmg) * 100);
+        return `
+          <div class="dmg-bar-row">
+            <div class="dmg-bar-meta">
+              <span>${row.label}</span>
+              <span style="color: ${row.color};">${formatCompactNumber(row.val)} (${pct}%)</span>
+            </div>
+            <div class="dmg-bar-track">
+              <div class="dmg-bar-fill" style="width: ${pct}%; background: ${row.color};"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const bossStatus =
+      summary.bossesDefeated > 0
+        ? 'OMEGA PURGED ✓'
+        : summary.bossPhaseReached > 0
+          ? `PHASE ${summary.bossPhaseReached} / 3`
+          : 'PRE-BOSS';
 
     card.innerHTML = `
-      <div class="eyebrow">RUN #${summary.runNumber} TELEMETRY REPORT</div>
+      <div class="eyebrow">RUN #${summary.runNumber} COMBAT TELEMETRY SUMMARY</div>
       <h2 class="summary-title ${summary.victory ? 'victory' : 'breach'}">
-        ${summary.victory ? 'OVERCLOCK STABILIZED' : 'CORE INTEGRITY BREACHED'}
+        ${summary.victory ? 'OMEGA DAEMON PURGED // VICTORY' : 'CORE INTEGRITY BREACHED'}
       </h2>
       <div class="summary-sub">
         ${
           summary.victory
-            ? 'Full 3:00 surge survived! Victory Data Bit bonus deposited into Motherboard.'
-            : 'System reboot required. Spend harvested Data Bits on the Motherboard to grow stronger.'
+            ? 'You survived all 3:00 waves and dismantled the 3-Phase Omega Boss! Victory bonus deposited.'
+            : 'Harvested Data Bits banked safely. Install Core & Synergy chips on the Motherboard for your next run.'
         }
       </div>
-      <div class="stats-grid">
+
+      <div class="stats-grid three-col">
         <div class="stat-cell">
           <span class="label">TIME SURVIVED</span>
           <span class="val">${formatTimeMMSS(summary.timeSurvived)}</span>
         </div>
         <div class="stat-cell">
-          <span class="label">GLITCHES PURGED</span>
-          <span class="val">${formatCompactNumber(summary.enemiesPurged)}</span>
+          <span class="label">PEAK / AVG DPS</span>
+          <span class="val" style="color: var(--cyan);">${formatCompactNumber(summary.peakDps)} / ${formatCompactNumber(summary.averageDps)}</span>
         </div>
         <div class="stat-cell">
-          <span class="label">CRITICAL HITS</span>
-          <span class="val">${formatCompactNumber(summary.critsLanded)}</span>
+          <span class="label">TOTAL DAMAGE</span>
+          <span class="val">${formatCompactNumber(summary.totalDamageDealt)}</span>
         </div>
         <div class="stat-cell">
-          <span class="label">PEAK ONLINE NODES</span>
-          <span class="val">${summary.peakPoweredNodes}</span>
+          <span class="label">CRITS / MAX HIT</span>
+          <span class="val" style="color: var(--amber);">${summary.critsLanded} (${critRatePct}%) • ${formatCompactNumber(summary.highestHit)}</span>
         </div>
+        <div class="stat-cell">
+          <span class="label">PURGED (BUGS / ELITES)</span>
+          <span class="val">${summary.enemiesPurged} (${summary.miniBugsPurged} / ${summary.elitesPurged})</span>
+        </div>
+        <div class="stat-cell">
+          <span class="label">3:00 BOSS STATUS</span>
+          <span class="val" style="color: ${summary.bossesDefeated > 0 ? 'var(--emerald)' : 'var(--magenta)'};">${bossStatus}</span>
+        </div>
+      </div>
+
+      <div class="dmg-breakdown">
+        <div class="dmg-breakdown-title">DAMAGE OUTPUT BREAKDOWN</div>
+        ${breakdownHtml}
+      </div>
+
+      <div class="stats-grid" style="margin-top: 0.75em; margin-bottom: 0.8em;">
         <div class="stat-cell highlight">
           <span class="label">RUN BITS HARVESTED</span>
           <span class="val">+${formatCompactNumber(summary.totalBitsEarned)} ◆${
-            summary.victoryBonusBits > 0 ? ` (+${summary.victoryBonusBits})` : ''
+            summary.victoryBonusBits > 0 ? ` (+${summary.victoryBonusBits} WIN)` : ''
           }</span>
         </div>
         <div class="stat-cell highlight">
@@ -264,13 +327,14 @@ export class OverlayUI {
           <span class="val">${formatCompactNumber(model.save.dataBits)} ◆</span>
         </div>
       </div>
+
       <div class="btn-row" id="summary-actions"></div>
     `;
 
     const actions = card.querySelector('#summary-actions')!;
     const mbBtn = document.createElement('button');
     mbBtn.className = 'btn-primary';
-    mbBtn.textContent = 'ENTER MOTHERBOARD (UPGRADES)';
+    mbBtn.textContent = 'ENTER MOTHERBOARD (24 UPGRADES)';
     mbBtn.addEventListener('click', () => {
       this.callbacks.onPlayClick();
       this.callbacks.onOpenMotherboard();
@@ -325,7 +389,7 @@ export class OverlayUI {
       <div class="eyebrow">SIMULATION SUSPENDED</div>
       <h2 class="summary-title" style="color: var(--cyan);">RUN PAUSED</h2>
       <div class="summary-sub">${
-        model.pauseReason ?? 'Delta-time loop frozen cleanly. Resume when ready.'
+        model.pauseReason ?? 'Press Space or P to resume. Press Space while playing to toggle 2x overclock speed.'
       }</div>
       <div class="btn-row" id="pause-actions"></div>
     `;
@@ -352,10 +416,10 @@ export class OverlayUI {
 
     const abortBtn = document.createElement('button');
     abortBtn.className = 'btn-danger';
-    abortBtn.textContent = 'END RUN & BANK BITS';
+    abortBtn.textContent = 'END RUN & VIEW STATS';
     abortBtn.addEventListener('click', () => {
       this.callbacks.onPlayClick();
-      this.callbacks.onAbortRunToMotherboard();
+      this.callbacks.onAbortRunToSummary();
     });
     actions.appendChild(abortBtn);
 

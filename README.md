@@ -6,19 +6,27 @@
 
 ## Highlights
 
-- **100% Procedural Visuals (Zero Image Assets):** Crisp neon vector primitives, glowing power cables with animated energy packets, PCB circuit substrates, additive HDR-style particle explosions, shockwave rings, and jittered chain-lightning arcs rendered directly on Canvas 2D.
+- **100% Procedural Visuals (Zero Image Assets):** Crisp neon vector primitives, glowing power cables with animated energy packets, PCB circuit substrates, additive HDR-style particle explosions, homing micro-missiles, ion storm fields, full-arena Hyperbeams, and jittered chain-lightning arcs rendered directly on Canvas 2D.
 - **100% Procedural Audio (Zero Audio Assets):** Built-in `SoundManager` powered by the native **Web Audio API** (oscillators, filtered noise buffers, pitch-combo pickup chimes, and gain envelopes) with independent **Master** and **SFX** volume sliders.
-- **Addictive 3-Minute Roguelike Loop:**
-  1. Defend the central **CPU Core** against 6 escalating malware phases and 2 **Malware Daemon Boss** encounters.
-  2. Click & drag **Turrets**, **Amplifiers**, **Miners**, and **Splitters** onto the `13×7` tactical grid and drag power wires from the Core to bring circuits online.
-  3. Hover your mouse cursor over dropped **Data Bits (`◆`)** to magnetically vacuum them in.
-  4. When the 3:00 timer completes (or the Core is breached), invest harvested Data Bits into the interactive **12-Node Motherboard Skill Tree** (**Clock Speed**, **Arc Conduit / Chain Lightning**, **Bus Expansion / Multi-Wire**, **Flux Magnet**, **Crypto Daemon**, **Crit Matrix**, and more) and immediately launch your next run.
+- **3-Minute Wave Director & Multi-Phase Omega Boss:**
+  - **0:00 – 0:45:** Intrusion Probe (Glitches & Worms) to build and wire your opening circuit.
+  - **0:45 — Mini-Bug Swarm Outbreak:** 24 fast neon-lime mini-bugs rushing in 3 breach clusters + ongoing swarm packs.
+  - **1:30 — Armored Elites Vanguard:** Heavy dreadnoughts with ablative cyan shield shells that reduce hull damage until shattered.
+  - **3:00 — Multi-Phase Omega Daemon Boss:** 3 visual & mechanical combat phases (*Firewall Shell → Swarm Core → Overclock Meltdown*) with a dedicated top boss phase bar, phase-transition Data Bit bursts, and victory bonus on purge.
+- **24-Node Interactive Motherboard Skill Tree (12 Core + 12 Visual Synergy Chips):**
+  - **Offense Synergies:** *Overcharge Prism* (bolts passing through Amplifiers double in size & chain to 3–5 enemies), *Seeker Payload* (Crits launch homing micro-missiles), *Tesla Supercell* (Chain Lightning spawns crackling Ion Storm fields).
+  - **Network Synergies:** *Laser Conduit* (active power wires become scorching laser tripwires), *Prism Refraction* (bolts through Splitters fan into 3–5 prism beams), *Harmonic Pulse* (Amplifiers refresh nearby turrets & mark foes for +30% damage).
+  - **Economy Synergies:** *Singularity Cursor* (magnet radius becomes a slowing emerald siphon vortex), *Harvester Drones* (Miners deploy autonomous Bit-collecting zapping drones), *Bit Volatility* (collecting Data Bits fires piercing plasma shards).
+  - **Defense Synergies:** *Aegis Blades* (orbiting amber energy blades around Core), *EMP Singularity* (periodic stun & armor-shred shockwaves), *Core Hyperbeam* (every 5th Core shot fires a screen-spanning railgun beam).
+- **UI Polish & Telemetry:**
+  - Smoothly animated hover tooltips on both grid nodes and bottom dock cards showing **exact live DPS math**, formulas, and active synergy badges.
+  - Detailed **Post-Run Combat Telemetry Summary** with Peak/Avg DPS, Crit Rate, Max Hit, Mini-Bug/Elite/Boss status, and a visual **Damage Output Breakdown** bar chart.
+  - Deterministic **`2x` Overclock Speed** with sub-stepped simulation so collisions never tunnel.
 - **Steam & Web-Portal Ready (`PlatformBridge`):**
-  - Versioned, UTF-8 Base64-encoded save/load layer ready to swap to Steam Cloud / Tauri `AppData`.
+  - Backwards-compatible versioned Base64 save/load layer ready to swap to Steam Cloud / Tauri `AppData`.
   - **8 Built-in Achievements** with queued Steam-style bottom-right slide-in toast popups.
   - Automatic `pauseForAdBreak()` + Web Audio mute on tab switch (`visibilitychange`) and window blur for Poki/CrazyGames QA compliance.
   - Responsive **16:9 letterboxed** viewport with `devicePixelRatio` scaling, **Fullscreen** toggle, and automatic **Quit to Desktop** button (hidden on Web; auto-shown under Tauri v2 / Electron).
-- **Mandatory Game Juice:** Delta-time (`dt`) independent physics for 60Hz/144Hz parity, trauma-based screen shake, object-pooled particles (720 slots) & floating damage/currency numbers (128 slots), plus **hit-stop + white flash frames** on critical hits.
 
 ---
 
@@ -26,13 +34,15 @@
 
 | Action | Input |
 | --- | --- |
-| Deploy Energy Node | Drag card from bottom dock (or press `1`–`4` + click empty tile) |
+| Quick-Build Node | Hover empty grid tile + press `1`–`4` (or drag card from bottom dock) |
 | Connect Power Wire | Drag from **CPU Core** (or any powered node) to another node |
 | Collect Data Bits | Hover mouse cursor over dropped `◆` Data Bits |
+| Inspect Live DPS & Stat Math | Hover any placed node, CPU Core, or dock blueprint card |
 | Overclock Selected Node (Mk.I → Mk.III) | Click node, then click **Overclock** or press `E` |
 | Salvage Node (75% Energy Refund) | Right-click node or press `R` while selected |
 | Sever Power Wire | Right-click directly on a wire |
-| Pause / Resume | `Space` / `P` / `Esc` |
+| Cycle Speed `1x → 2x → Pause → 1x` | `Space` (or click `1X / 2X` in top-right bar) |
+| Instant Pause / Resume | `P` / `Esc` |
 | Toggle Fullscreen | `F` |
 | Mute / Unmute Audio | `M` |
 
@@ -48,13 +58,13 @@ neon-overclock/
 ├── vite.config.ts
 └── src/
     ├── main.ts                      # Entry point
-    ├── style.css                    # 16:9 letterbox stage, neon HUD & Steam toast styles
+    ├── style.css                    # 16:9 letterbox stage, neon HUD, telemetry bars & toast styles
     ├── types/
-    │   └── game.ts                  # Strict interfaces, save schema & entity definitions
+    │   └── game.ts                  # Strict interfaces, save schema, synergies & telemetry types
     ├── config/
     │   ├── constants.ts             # Virtual 1920x1080 space, grid metrics & node blueprints
     │   ├── achievements.ts          # 8 built-in achievement definitions
-    │   └── upgrades.ts              # 12 Motherboard Skill Tree nodes & bonus calculators
+    │   └── upgrades.ts              # 24 Motherboard Skill Tree nodes (12 Core + 12 Synergies)
     ├── platform/
     │   └── PlatformBridge.ts        # PlatformBridge interface, WebPlatformAdapter & Steam/Poki hooks
     ├── audio/
@@ -62,23 +72,23 @@ neon-overclock/
     ├── core/
     │   ├── MathUtils.ts             # Vector math, easing curves & formatting helpers
     │   ├── InputManager.ts          # DPR/letterbox-aware virtual coordinate input mapper
-    │   ├── SaveManager.ts           # Save sanitization & persistence via PlatformBridge
+    │   ├── SaveManager.ts           # Backwards-compatible save sanitization & persistence
     │   └── AchievementManager.ts    # Stat tracking & achievement unlock triggers
     ├── effects/
-    │   ├── ParticlePool.ts          # Pre-allocated zero-GC additive particle pool
-    │   ├── FloatingTextPool.ts      # Pre-allocated ease-out floating text pool
+    │   ├── ParticlePool.ts          # Pre-allocated 720-slot zero-GC additive particle pool
+    │   ├── FloatingTextPool.ts      # Pre-allocated 128-slot ease-out floating text pool
     │   └── CameraShake.ts           # Trauma camera shake, crit hit-stop & breach vignette
     ├── gameplay/
     │   ├── GridSystem.ts            # Tactical grid, wire validation, BFS power graph & auras
-    │   ├── WaveDirector.ts          # 3-minute 6-phase wave & Malware Daemon boss spawner
-    │   └── RunSession.ts            # Delta-time run loop, wiring UX, combat & Bit magnet
+    │   ├── WaveDirector.ts          # 3-minute wave director (0:45 swarm, 1:30 elites, 3:00 boss)
+    │   └── RunSession.ts            # Delta-time run loop, 12 synergies, boss phases & DPS math
     ├── rendering/
-    │   ├── ArenaRenderer.ts         # Procedural Canvas 2D arena, entities & in-run HUD/Dock
-    │   └── MotherboardRenderer.ts   # Procedural interactive PCB Motherboard Skill Tree
+    │   ├── ArenaRenderer.ts         # Procedural Canvas 2D arena, synergy VFX & smooth DPS tooltips
+    │   └── MotherboardRenderer.ts   # Procedural 24-node PCB Motherboard Skill Tree & smooth tooltips
     └── ui/
         ├── ToastRenderer.ts         # Steam-style bottom-right achievement toast queue
-        ├── OverlayUI.ts             # Title, Summary, Pause, Settings sliders & Achievements UI
-        └── GameApp.ts               # Master 60/144Hz loop, 16:9 DPR scaling & state machine
+        ├── OverlayUI.ts             # Title, Combat Telemetry Summary, Settings & Achievements UI
+        └── GameApp.ts               # Master 1x/2x loop, 16:9 DPR scaling & state machine
 ```
 
 ---
@@ -106,7 +116,7 @@ npm run build
 npm run preview
 ```
 
-The production bundle outputs to `dist/` (`~34 kB` gzipped total) and uses relative asset paths (`base: './'`), ready to upload directly to **itch.io**, **Poki**, **CrazyGames**, or wrap in **Tauri v2 / Electron** for **Steam**.
+The production bundle outputs to `dist/` (`~48 kB` gzipped total) and uses relative asset paths (`base: './'`), ready to upload directly to **itch.io**, **Poki**, **CrazyGames**, or wrap in **Tauri v2 / Electron** for **Steam**.
 
 ---
 

@@ -16,32 +16,36 @@ import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH
 } from '../config/constants';
-import { clamp, easeOutBack, formatCompactNumber, formatTimeMMSS } from '../core/MathUtils';
+import { clamp, easeOutBack, formatCompactNumber, formatTimeMMSS, lerp } from '../core/MathUtils';
 import type { CameraShake } from '../effects/CameraShake';
 import type { FloatingTextPool } from '../effects/FloatingTextPool';
 import type { ParticlePool } from '../effects/ParticlePool';
 import type { RunSession } from '../gameplay/RunSession';
-import type { Enemy, GridNode, NodeKind, PlaceableNodeKind } from '../types/game';
+import type { Enemy, GridNode, HoverTooltipData, NodeKind, PlaceableNodeKind } from '../types/game';
 
 /**
  * 100% Procedural Canvas 2D Renderer for NEON OVERCLOCK's tactical arena,
- * vector neon entities, glowing power cables, and in-run HUD/dock.
+ * all 12 visual Synergy Upgrades, Multi-Phase 3:00 Omega Boss, and smooth DPS tooltips.
  */
 export class ArenaRenderer {
   private bgTime = 0;
+
+  // Smooth hover tooltip interpolation state
+  private tooltipAlpha = 0;
+  private tooltipDrawX = 0;
+  private tooltipDrawY = 0;
+  private cachedTooltip: HoverTooltipData | null = null;
 
   public renderTitleBackdrop(ctx: CanvasRenderingContext2D, dt: number): void {
     this.bgTime += dt;
     this.drawBackground(ctx, this.bgTime);
     this.drawTacticalGrid(ctx, null, null);
 
-    // Animated ambient central CPU Core & dummy decorative circuit pulses for title screen
     const cx = VIRTUAL_WIDTH * 0.5;
     const cy = GRID_ORIGIN_Y + GRID_HEIGHT * 0.5;
     ctx.save();
     ctx.globalAlpha = 0.65;
-    const ringCount = 3;
-    for (let i = 0; i < ringCount; i++) {
+    for (let i = 0; i < 3; i++) {
       const r = 90 + i * 75 + Math.sin(this.bgTime * 1.4 + i) * 8;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -63,7 +67,8 @@ export class ArenaRenderer {
     floatingText: FloatingTextPool,
     camera: CameraShake,
     dt: number,
-    tutorialWiredOnce: boolean
+    tutorialWiredOnce: boolean,
+    timeScale: 1 | 2
   ): void {
     this.bgTime += dt;
 
@@ -76,14 +81,20 @@ export class ArenaRenderer {
 
     this.drawTacticalGrid(ctx, session, session.draggingNode?.hoverCell ?? session.hoverCell);
     this.drawSelectedOrHoveredRanges(ctx, session);
+    this.drawIonFields(ctx, session);
     this.drawAmplifierLinks(ctx, session);
     this.drawPowerWires(ctx, session);
     this.drawTutorialWireGuide(ctx, session, tutorialWiredOnce);
     this.drawShockwaves(ctx, session);
     this.drawNodes(ctx, session);
+    this.drawCoreAegisBlades(ctx, session);
+    this.drawHarvesterDrones(ctx, session);
     this.drawDataBits(ctx, session);
     this.drawEnemies(ctx, session);
+    this.drawBossBolts(ctx, session);
     this.drawProjectiles(ctx, session);
+    this.drawMissiles(ctx, session);
+    this.drawHyperbeams(ctx, session);
     this.drawLightningArcs(ctx, session);
 
     particles.render(ctx);
@@ -95,11 +106,13 @@ export class ArenaRenderer {
 
     ctx.restore();
 
-    // 3. Screen-Space Overlays (Core Damage Vignette, Boss Banner, HUD, Bottom Dock)
+    // 3. Screen-Space Overlays (Flashes, HUD, Boss Bar, Banners, Dock, Smooth Hover Tooltip)
     this.drawScreenFlashes(ctx, camera);
-    this.drawTopHud(ctx, session);
+    this.drawTopHud(ctx, session, timeScale);
+    this.drawBossPhaseBar(ctx, session);
     this.drawBossAndStatusBanners(ctx, session);
     this.drawBottomDock(ctx, session);
+    this.drawSmoothHoverTooltip(ctx, session, Math.max(dt, 1 / 60));
   }
 
   private drawBackground(ctx: CanvasRenderingContext2D, time: number): void {
@@ -117,7 +130,6 @@ export class ArenaRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
 
-    // Subtle ambient outer circuit lines
     ctx.save();
     ctx.strokeStyle = 'rgba(0, 210, 255, 0.045)';
     ctx.lineWidth = 1;
@@ -135,7 +147,6 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
-    // Drifting ambient scanline pulse
     const scanY = HUD_TOP_HEIGHT + ((time * 48) % (DOCK_TOP_Y - HUD_TOP_HEIGHT));
     const scanGrad = ctx.createLinearGradient(0, scanY - 30, 0, scanY + 30);
     scanGrad.addColorStop(0, 'rgba(0, 240, 255, 0)');
@@ -152,12 +163,9 @@ export class ArenaRenderer {
     hoverCell: { col: number; row: number } | null
   ): void {
     ctx.save();
-
-    // Tactical grid substrate
     ctx.fillStyle = 'rgba(6, 15, 31, 0.72)';
     ctx.fillRect(GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_WIDTH, GRID_HEIGHT);
 
-    // Subtle cell lines
     ctx.strokeStyle = PALETTE.gridLine;
     ctx.lineWidth = 1;
     for (let c = 0; c <= GRID_COLS; c++) {
@@ -175,7 +183,6 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
-    // Intersection micro-crosshairs
     ctx.fillStyle = 'rgba(0, 240, 255, 0.22)';
     for (let c = 1; c < GRID_COLS; c++) {
       for (let r = 1; r < GRID_ROWS; r++) {
@@ -186,12 +193,10 @@ export class ArenaRenderer {
       }
     }
 
-    // Outer neon frame with corner accents
     ctx.strokeStyle = PALETTE.gridBorder;
     ctx.lineWidth = 2;
     ctx.strokeRect(GRID_ORIGIN_X, GRID_ORIGIN_Y, GRID_WIDTH, GRID_HEIGHT);
 
-    // Highlight hovered cell
     if (hoverCell && session) {
       const cx = GRID_ORIGIN_X + hoverCell.col * CELL_SIZE;
       const cy = GRID_ORIGIN_Y + hoverCell.row * CELL_SIZE;
@@ -218,8 +223,6 @@ export class ArenaRenderer {
     if (!node) return;
 
     ctx.save();
-
-    // Wire reach ring when dragging a wire or clicking Core
     if (session.draggingWire || session.clickWireSourceId === node.id) {
       const reach = session.grid.getWireReach(node, session.bonuses);
       ctx.beginPath();
@@ -231,11 +234,10 @@ export class ArenaRenderer {
       ctx.setLineDash([]);
     }
 
-    // Combat / Aura radius ring
     let range = 0;
     let color: string = PALETTE.cyan;
     if (node.kind === 'core') {
-      range = CORE_BASE_STATS.range;
+      range = CORE_BASE_STATS.range + 60;
       color = PALETTE.cyan;
     } else if (node.kind === 'turret') {
       range = NODE_BLUEPRINTS.turret.range + (node.tier - 1) * 42;
@@ -264,6 +266,36 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
+    ctx.restore();
+  }
+
+  private drawIonFields(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    if (session.ionFields.length === 0) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < session.ionFields.length; i++) {
+      const f = session.ionFields[i];
+      const alpha = clamp(f.life / Math.min(0.6, f.maxLife), 0, 1);
+
+      const grad = ctx.createRadialGradient(f.x, f.y, 4, f.x, f.y, f.radius);
+      grad.addColorStop(0, `rgba(110, 231, 255, ${0.28 * alpha})`);
+      grad.addColorStop(0.7, `rgba(0, 240, 255, ${0.14 * alpha})`);
+      grad.addColorStop(1, 'rgba(0, 240, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(110, 231, 255, ${0.65 * alpha})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 10]);
+      ctx.lineDashOffset = -this.bgTime * 75;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.radius * 0.92, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
 
@@ -297,6 +329,8 @@ export class ArenaRenderer {
 
   private drawPowerWires(ctx: CanvasRenderingContext2D, session: RunSession): void {
     const wires = session.grid.wires;
+    const isLaserWire = session.bonuses.wireLaserDps > 0;
+
     ctx.save();
     ctx.lineCap = 'round';
 
@@ -315,16 +349,17 @@ export class ArenaRenderer {
         ? PALETTE.crimson
         : !w.active
           ? 'rgba(130, 150, 180, 0.45)'
-          : from.kind === 'splitter'
-            ? PALETTE.magenta
-            : PALETTE.cyan;
+          : isLaserWire
+            ? '#ff52c8'
+            : from.kind === 'splitter'
+              ? PALETTE.magenta
+              : PALETTE.cyan;
 
-      // Soft outer glow pass
       if (w.active || isHovered) {
         ctx.save();
         ctx.strokeStyle = wireColor;
-        ctx.globalAlpha = isHovered ? 0.55 : 0.28;
-        ctx.lineWidth = isHovered ? 10 : 8;
+        ctx.globalAlpha = isHovered ? 0.55 : isLaserWire ? 0.42 : 0.28;
+        ctx.lineWidth = isHovered ? 10 : isLaserWire ? 12 : 8;
         ctx.beginPath();
         ctx.moveTo(from.x, from.y);
         ctx.lineTo(ex, ey);
@@ -332,9 +367,8 @@ export class ArenaRenderer {
         ctx.restore();
       }
 
-      // Crisp inner conductor line
-      ctx.strokeStyle = wireColor;
-      ctx.lineWidth = isHovered ? 3.5 : w.active ? 2.6 : 2;
+      ctx.strokeStyle = isLaserWire && w.active && !isHovered ? PALETTE.white : wireColor;
+      ctx.lineWidth = isHovered ? 3.5 : w.active ? (isLaserWire ? 3 : 2.6) : 2;
       if (!w.active) ctx.setLineDash([7, 6]);
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
@@ -342,7 +376,6 @@ export class ArenaRenderer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Traveling data pulses along active wires
       if (w.active && animT >= 0.99) {
         for (let p = 0; p < 2; p++) {
           const t = (w.pulseOffset + p * 0.5) % 1;
@@ -429,11 +462,22 @@ export class ArenaRenderer {
       if (node.kind === 'core') {
         const hpRatio = session.coreMaxHp > 0 ? session.coreHp / session.coreMaxHp : 0;
         this.drawCoreGraphics(ctx, 0, 0, node.angle, hpRatio, 1);
+
+        // Hyperbeam charge pips around Core when synergy unlocked
+        if (session.bonuses.coreHyperbeamLevel > 0) {
+          const charges = session.coreShotCounter % 5;
+          for (let c = 0; c < 5; c++) {
+            const a = -Math.PI * 0.78 + c * 0.14;
+            ctx.beginPath();
+            ctx.arc(Math.cos(a) * 44, Math.sin(a) * 44, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = c < charges ? '#fde047' : 'rgba(253, 224, 71, 0.22)';
+            ctx.fill();
+          }
+        }
       } else {
-        this.drawPlacedNodeGraphics(ctx, node);
+        this.drawPlacedNodeGraphics(ctx, node, session);
       }
 
-      // Draw port indicator pips along bottom edge of node
       const maxPorts = session.grid.getMaxOutgoingPorts(node, session.bonuses);
       const usedPorts = session.grid.getUsedOutgoingPorts(node.id);
       const pipGap = 9;
@@ -454,7 +498,6 @@ export class ArenaRenderer {
         }
       }
 
-      // Unpowered warning halo & label
       if (node.kind !== 'core' && !node.powered) {
         const pulse = 0.55 + 0.45 * Math.sin(this.bgTime * 7);
         ctx.beginPath();
@@ -476,6 +519,84 @@ export class ArenaRenderer {
     }
   }
 
+  private drawCoreAegisBlades(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    const count = session.bonuses.coreOrbitalCount;
+    if (count <= 0) return;
+
+    const core = session.grid.getCore();
+    const orbitR = 96;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(core.x, core.y, orbitR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let k = 0; k < count; k++) {
+      const ang = session.coreOrbitalAngle + (k * Math.PI * 2) / count;
+      const bx = core.x + Math.cos(ang) * orbitR;
+      const by = core.y + Math.sin(ang) * orbitR;
+
+      // Trailing arc
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(core.x, core.y, orbitR, ang - 0.35, ang);
+      ctx.stroke();
+
+      // Blade diamond
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(ang + Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(7, 0);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(-7, 0);
+      ctx.closePath();
+      ctx.fillStyle = '#fde047';
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.white;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawHarvesterDrones(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    if (session.drones.length === 0) return;
+
+    ctx.save();
+    for (let i = 0; i < session.drones.length; i++) {
+      const d = session.drones[i];
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      ctx.rotate(d.angle);
+
+      ctx.fillStyle = 'rgba(110, 231, 183, 0.28)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-8, -7);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-8, 7);
+      ctx.closePath();
+      ctx.fillStyle = '#6ee7b7';
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.white;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   private drawCoreGraphics(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -487,7 +608,6 @@ export class ArenaRenderer {
     ctx.save();
     ctx.translate(x, y);
 
-    // Soft radial aura
     const aura = ctx.createRadialGradient(0, 0, 10, 0, 0, 62 * glowScale);
     aura.addColorStop(0, 'rgba(0, 240, 255, 0.42)');
     aura.addColorStop(0.55, 'rgba(0, 240, 255, 0.12)');
@@ -497,7 +617,6 @@ export class ArenaRenderer {
     ctx.arc(0, 0, 62 * glowScale, 0, Math.PI * 2);
     ctx.fill();
 
-    // Outer CPU pins
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.52)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 8; i++) {
@@ -508,7 +627,6 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
-    // Octagon CPU housing
     ctx.save();
     ctx.shadowColor = PALETTE.cyan;
     ctx.shadowBlur = 18;
@@ -520,14 +638,12 @@ export class ArenaRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // HP arc ring inside Core
     ctx.beginPath();
     ctx.arc(0, 0, 25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(hpRatio, 0, 1));
     ctx.strokeStyle = hpRatio > 0.35 ? PALETTE.emerald : PALETTE.crimson;
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    // Rotating internal clock die
     ctx.save();
     ctx.rotate(this.bgTime * 0.9);
     this.tracePolygon(ctx, 4, 14, Math.PI / 4);
@@ -538,7 +654,6 @@ export class ArenaRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Core defense pulse turret indicator
     ctx.save();
     ctx.rotate(angle);
     ctx.fillStyle = PALETTE.white;
@@ -549,15 +664,17 @@ export class ArenaRenderer {
     ctx.beginPath();
     ctx.arc(0, 0, 6, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.restore();
   }
 
-  private drawPlacedNodeGraphics(ctx: CanvasRenderingContext2D, node: GridNode): void {
+  private drawPlacedNodeGraphics(
+    ctx: CanvasRenderingContext2D,
+    node: GridNode,
+    session: RunSession
+  ): void {
     const bp = NODE_BLUEPRINTS[node.kind as PlaceableNodeKind];
     const color = node.powered ? bp.color : PALETTE.unpowered;
 
-    // Powered ambient bloom
     if (node.powered) {
       const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 42);
       grad.addColorStop(0, `${color}44`);
@@ -568,7 +685,6 @@ export class ArenaRenderer {
       ctx.fill();
     }
 
-    // Amplifier golden boost halo on buffed nodes
     if (node.powered && node.ampStacks > 0) {
       ctx.beginPath();
       ctx.arc(0, 0, 31, 0, Math.PI * 2);
@@ -591,7 +707,6 @@ export class ArenaRenderer {
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // Rotating twin-rail cannon with recoil
       ctx.save();
       ctx.rotate(node.angle);
       const kick = node.recoil * 6;
@@ -604,10 +719,11 @@ export class ArenaRenderer {
       ctx.fill();
       ctx.restore();
     } else if (node.kind === 'amplifier') {
-      this.tracePolygon(ctx, 6, 26, 0);
+      this.tracePolygon(ctx, 6, 26 + node.recoil * 4, 0);
       ctx.fillStyle = '#1b1407';
       ctx.fill();
-      ctx.strokeStyle = color;
+      ctx.strokeStyle =
+        node.powered && session.bonuses.ampOverchargeLevel > 0 ? '#38f8ff' : color;
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
@@ -626,7 +742,6 @@ export class ArenaRenderer {
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // Spinning inner extraction prism
       ctx.save();
       ctx.rotate(node.powered ? this.bgTime * 2.2 : 0);
       this.tracePolygon(ctx, 4, 13, Math.PI / 4);
@@ -634,14 +749,13 @@ export class ArenaRenderer {
       ctx.fill();
       ctx.restore();
     } else if (node.kind === 'splitter') {
-      this.tracePolygon(ctx, 4, 28, Math.PI / 4);
+      this.tracePolygon(ctx, 4, 28 + node.recoil * 3, Math.PI / 4);
       ctx.fillStyle = '#1d0a24';
       ctx.fill();
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // 4 bus corner sockets
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 2;
         ctx.beginPath();
@@ -651,12 +765,11 @@ export class ArenaRenderer {
       }
       ctx.beginPath();
       ctx.arc(0, 0, 7 + node.recoil * 4, 0, Math.PI * 2);
-      ctx.fillStyle = color;
+      ctx.fillStyle = session.bonuses.splitterPrismBeams > 0 && node.powered ? '#ffffff' : color;
       ctx.fill();
     }
     ctx.restore();
 
-    // Tier chevrons (Mk.II / Mk.III) at top of node
     if (node.tier > 1) {
       ctx.fillStyle = PALETTE.amber;
       const count = node.tier;
@@ -683,12 +796,25 @@ export class ArenaRenderer {
       ctx.save();
       ctx.translate(e.x, e.y);
 
-      if (e.isBoss) {
+      if (e.isBoss || e.kind === 'elite') {
         ctx.shadowColor = drawColor;
-        ctx.shadowBlur = 22;
+        ctx.shadowBlur = e.isBoss ? 26 : 14;
       }
 
-      if (e.kind === 'glitch') {
+      if (e.kind === 'minibug') {
+        ctx.rotate(e.angle);
+        ctx.beginPath();
+        ctx.moveTo(e.radius * 1.2, 0);
+        ctx.lineTo(-e.radius * 0.8, -e.radius * 0.9);
+        ctx.lineTo(-e.radius * 0.3, 0);
+        ctx.lineTo(-e.radius * 0.8, e.radius * 0.9);
+        ctx.closePath();
+        ctx.fillStyle = isFlash ? PALETTE.white : '#1b2b06';
+        ctx.fill();
+        ctx.strokeStyle = drawColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (e.kind === 'glitch') {
         ctx.rotate(e.angle);
         ctx.beginPath();
         ctx.moveTo(e.radius * 1.25, 0);
@@ -715,7 +841,6 @@ export class ArenaRenderer {
         ctx.lineWidth = 1.8;
         ctx.stroke();
       } else if (e.kind === 'worm') {
-        // Multi-segment trailing body
         const backX = -Math.cos(e.angle);
         const backY = -Math.sin(e.angle);
         for (let s = 3; s >= 0; s--) {
@@ -743,40 +868,115 @@ export class ArenaRenderer {
         ctx.strokeStyle = isFlash ? PALETTE.white : PALETTE.magenta;
         ctx.lineWidth = 1.8;
         ctx.stroke();
-      } else if (e.kind === 'daemon') {
-        // Boss Malware Daemon
+      } else if (e.kind === 'elite') {
+        // Armored Elite Dreadnought with visible ablative shield plates
         ctx.save();
-        ctx.rotate(this.bgTime * 0.7);
-        this.tracePolygon(ctx, 8, e.radius, 0);
-        ctx.fillStyle = isFlash ? PALETTE.white : '#290512';
+        ctx.rotate(this.bgTime * 0.65);
+        this.tracePolygon(ctx, 8, e.radius, Math.PI / 8);
+        ctx.fillStyle = isFlash ? PALETTE.white : '#2c1504';
         ctx.fill();
         ctx.strokeStyle = drawColor;
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+
+        this.tracePolygon(ctx, 4, e.radius * 0.56, 0);
+        ctx.strokeStyle = isFlash ? PALETTE.white : PALETTE.crimson;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+
+        // Ablative Shield Arcs while armor > 0
+        if (e.armor > 0) {
+          const armorRatio = clamp(e.armor / Math.max(1, e.maxArmor), 0, 1);
+          const plates = Math.max(1, Math.ceil(armorRatio * 4));
+          ctx.strokeStyle = '#38f8ff';
+          ctx.lineWidth = 4;
+          for (let p = 0; p < plates; p++) {
+            const sa = this.bgTime * 1.3 + (p * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, e.radius + 7, sa, sa + 1.05);
+            ctx.stroke();
+          }
+        }
+      } else if (e.kind === 'omega_boss') {
+        // Multi-Phase 3:00 Omega Boss transforms visually per phase!
+        const phaseColor =
+          e.bossPhase === 1 ? '#ff3366' : e.bossPhase === 2 ? '#e879f9' : '#ff1744';
+
+        // Phase 3 Meltdown blazing aura
+        if (e.bossPhase === 3) {
+          const rad = ctx.createRadialGradient(0, 0, 10, 0, 0, e.radius + 44);
+          rad.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+          rad.addColorStop(0.5, 'rgba(255, 23, 68, 0.32)');
+          rad.addColorStop(1, 'rgba(255, 23, 68, 0)');
+          ctx.fillStyle = rad;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 44, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.rotate(this.bgTime * (0.6 + e.bossPhase * 0.45));
+        this.tracePolygon(ctx, 8, e.radius, 0);
+        ctx.fillStyle = isFlash ? PALETTE.white : '#280410';
+        ctx.fill();
+        ctx.strokeStyle = isFlash ? PALETTE.white : phaseColor;
+        ctx.lineWidth = 4.5;
         ctx.stroke();
         ctx.restore();
 
         ctx.save();
-        ctx.rotate(-this.bgTime * 1.5);
-        this.tracePolygon(ctx, 4, e.radius * 0.64, Math.PI / 4);
-        ctx.strokeStyle = isFlash ? PALETTE.white : PALETTE.magenta;
-        ctx.lineWidth = 3;
+        ctx.rotate(-this.bgTime * (1.2 + e.bossPhase * 0.6));
+        this.tracePolygon(ctx, 4, e.radius * 0.68, Math.PI / 4);
+        ctx.strokeStyle = isFlash ? PALETTE.white : PALETTE.amber;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
         ctx.restore();
 
-        // Orbiting defense diamonds
-        for (let k = 0; k < 4; k++) {
-          const oa = this.bgTime * 2.4 + (k * Math.PI) / 2;
-          const ox = Math.cos(oa) * (e.radius + 14);
-          const oy = Math.sin(oa) * (e.radius + 14);
-          ctx.fillStyle = isFlash ? PALETTE.white : PALETTE.amber;
+        // Phase 1 Shield Shell Arcs
+        if (e.armor > 0) {
+          ctx.strokeStyle = '#38f8ff';
+          ctx.lineWidth = 5;
+          for (let p = 0; p < 4; p++) {
+            const sa = this.bgTime * 1.1 + (p * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, e.radius + 11, sa, sa + 1.0);
+            ctx.stroke();
+          }
+        }
+
+        // Orbiting boss nodes (count scales with phase!)
+        const orbCount = 3 + e.bossPhase;
+        for (let k = 0; k < orbCount; k++) {
+          const oa = this.bgTime * (2.0 + e.bossPhase * 0.5) + (k * Math.PI * 2) / orbCount;
+          const ox = Math.cos(oa) * (e.radius + 20);
+          const oy = Math.sin(oa) * (e.radius + 20);
+          ctx.fillStyle = isFlash ? PALETTE.white : e.bossPhase === 3 ? PALETTE.white : PALETTE.amber;
           ctx.beginPath();
-          ctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+          ctx.arc(ox, oy, 5.5, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // EMP Slow halo
-      if (e.slowTimer > 0 && !isFlash) {
+      // Harmonic Resonance Mark (+30% Dmg Taken)
+      if (e.resonanceTimer > 0 && !isFlash) {
+        ctx.save();
+        ctx.rotate(-this.bgTime * 3);
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 1.8;
+        this.tracePolygon(ctx, 4, e.radius + 10, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // EMP Stun electric ring
+      if (e.stunTimer > 0 && !isFlash) {
+        ctx.beginPath();
+        ctx.arc(0, 0, e.radius + 7, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      } else if (e.slowTimer > 0 && !isFlash) {
         ctx.beginPath();
         ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
         ctx.strokeStyle = 'rgba(232, 121, 249, 0.72)';
@@ -788,24 +988,54 @@ export class ArenaRenderer {
 
       ctx.restore();
 
-      // Health bar for damaged enemies or bosses
-      if (e.isBoss || e.hp < e.maxHp) {
+      if (!e.isBoss && (e.hp < e.maxHp || e.armor > 0)) {
         this.drawEnemyHpBar(ctx, e);
       }
     }
   }
 
   private drawEnemyHpBar(ctx: CanvasRenderingContext2D, e: Enemy): void {
-    const barW = e.isBoss ? 104 : Math.max(30, e.radius * 2.1);
-    const barH = e.isBoss ? 8 : 4;
+    const barW = Math.max(30, e.radius * 2.1);
+    const barH = 4;
     const bx = e.x - barW * 0.5;
-    const by = e.y - e.radius - (e.isBoss ? 22 : 12);
+    const by = e.y - e.radius - 13;
     const ratio = clamp(e.hp / e.maxHp, 0, 1);
 
-    ctx.fillStyle = 'rgba(4, 7, 17, 0.85)';
+    ctx.fillStyle = 'rgba(4, 7, 17, 0.88)';
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-    ctx.fillStyle = e.isBoss ? PALETTE.crimson : ratio > 0.4 ? PALETTE.amber : PALETTE.crimson;
+    ctx.fillStyle = ratio > 0.4 ? PALETTE.amber : PALETTE.crimson;
     ctx.fillRect(bx, by, barW * ratio, barH);
+
+    if (e.maxArmor > 0 && e.armor > 0) {
+      const armorRatio = clamp(e.armor / e.maxArmor, 0, 1);
+      ctx.fillStyle = '#38f8ff';
+      ctx.fillRect(bx, by - 4, barW * armorRatio, 3);
+    }
+  }
+
+  private drawBossBolts(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    if (session.bossBolts.length === 0) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < session.bossBolts.length; i++) {
+      const b = session.bossBolts[i];
+      ctx.fillStyle = 'rgba(255, 23, 84, 0.45)';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = PALETTE.crimson;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = PALETTE.white;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D, session: RunSession): void {
@@ -818,28 +1048,118 @@ export class ArenaRenderer {
 
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      const tailX = p.x - p.vx * 0.024;
-      const tailY = p.y - p.vy * 0.024;
+      const tailMul = p.overcharged ? 0.036 : 0.024;
+      const tailX = p.x - p.vx * tailMul;
+      const tailY = p.y - p.vy * tailMul;
 
-      // Outer neon streak
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = p.isCrit ? 9 : 6;
-      ctx.globalAlpha = 0.52;
-      ctx.beginPath();
-      ctx.moveTo(tailX, tailY);
-      ctx.lineTo(p.x, p.y);
-      ctx.stroke();
+      if (p.overcharged) {
+        // Blazing 2x Overcharge Pulse beam + plasma ring!
+        ctx.strokeStyle = '#38f8ff';
+        ctx.lineWidth = p.radius * 2.1;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
 
-      // White hot core
-      ctx.strokeStyle = PALETTE.white;
-      ctx.lineWidth = p.isCrit ? 3.5 : 2.3;
-      ctx.globalAlpha = 0.96;
-      ctx.beginPath();
-      ctx.moveTo(tailX, tailY);
-      ctx.lineTo(p.x, p.y);
-      ctx.stroke();
+        ctx.strokeStyle = '#ffe066';
+        ctx.lineWidth = p.radius * 1.15;
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.white;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.isCrit ? 9 : 6;
+        ctx.globalAlpha = 0.52;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.white;
+        ctx.lineWidth = p.isCrit ? 3.5 : 2.3;
+        ctx.globalAlpha = 0.96;
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      }
     }
 
+    ctx.restore();
+  }
+
+  private drawMissiles(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    if (session.missiles.length === 0) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < session.missiles.length; i++) {
+      const m = session.missiles[i];
+      if (m.trail.length >= 2) {
+        ctx.strokeStyle = m.color;
+        ctx.lineWidth = 4;
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(m.trail[0].x, m.trail[0].y);
+        for (let t = 1; t < m.trail.length; t++) {
+          ctx.lineTo(m.trail[t].x, m.trail[t].y);
+        }
+        ctx.stroke();
+      }
+
+      const ang = Math.atan2(m.vy, m.vx);
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.translate(m.x, m.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-6, -5);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-6, 5);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.white;
+      ctx.fill();
+      ctx.strokeStyle = m.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private drawHyperbeams(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    if (session.hyperbeams.length === 0) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < session.hyperbeams.length; i++) {
+      const b = session.hyperbeams[i];
+      const t = clamp(b.life / b.maxLife, 0, 1);
+
+      ctx.globalAlpha = t * 0.45;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = b.width * 2.2 * t;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+
+      ctx.globalAlpha = t;
+      ctx.strokeStyle = PALETTE.white;
+      ctx.lineWidth = b.width * 0.55 * t;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -918,13 +1238,11 @@ export class ArenaRenderer {
       ctx.translate(b.x, b.y);
       ctx.rotate(b.spin);
 
-      // Soft bloom
       ctx.fillStyle = `${b.color}44`;
       ctx.beginPath();
       ctx.arc(0, 0, b.radius * 1.9, 0, Math.PI * 2);
       ctx.fill();
 
-      // Faceted neon diamond
       ctx.beginPath();
       ctx.moveTo(0, -b.radius * 1.25);
       ctx.lineTo(b.radius * 0.9, 0);
@@ -976,7 +1294,6 @@ export class ArenaRenderer {
     ctx.lineTo(endX, endY);
     ctx.stroke();
 
-    // Target snap ring
     ctx.beginPath();
     ctx.arc(endX, endY, validation ? 38 : 10, 0, Math.PI * 2);
     ctx.lineWidth = 2.4;
@@ -1016,7 +1333,6 @@ export class ArenaRenderer {
     ctx.globalAlpha = 0.78;
     ctx.translate(gx, gy);
 
-    // Show preview range circle when snapped to a valid cell
     if (drag.hoverCell && drag.canPlace) {
       if (drag.kind === 'amplifier') {
         const half = (session.bonuses.ampRangeCells + 0.5) * CELL_SIZE;
@@ -1055,13 +1371,54 @@ export class ArenaRenderer {
   private drawCursorMagnetRing(ctx: CanvasRenderingContext2D, session: RunSession): void {
     if (session.pointerY > DOCK_TOP_Y || session.pointerY < HUD_TOP_HEIGHT) return;
 
+    const r = session.bonuses.magnetRadius;
+    const isVortex = session.bonuses.magnetVortexDps > 0;
+
     ctx.save();
+    if (isVortex) {
+      const grad = ctx.createRadialGradient(
+        session.pointerX,
+        session.pointerY,
+        6,
+        session.pointerX,
+        session.pointerY,
+        r
+      );
+      grad.addColorStop(0, 'rgba(52, 211, 153, 0.14)');
+      grad.addColorStop(1, 'rgba(52, 211, 153, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(session.pointerX, session.pointerY, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Swirling orbital vortex arcs
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 3; k++) {
+        const a = this.bgTime * 2.8 + (k * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(session.pointerX, session.pointerY, r * 0.72, a, a + 0.85);
+        ctx.stroke();
+      }
+
+      // Active emerald siphon beams to slowed enemies inside radius
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < session.cursorSiphonTargets.length; i++) {
+        const t = session.cursorSiphonTargets[i];
+        ctx.beginPath();
+        ctx.moveTo(session.pointerX, session.pointerY);
+        ctx.lineTo(t.x, t.y);
+        ctx.stroke();
+      }
+    }
+
     ctx.beginPath();
-    ctx.arc(session.pointerX, session.pointerY, session.bonuses.magnetRadius, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(0, 255, 157, 0.16)';
-    ctx.lineWidth = 1.4;
+    ctx.arc(session.pointerX, session.pointerY, r, 0, Math.PI * 2);
+    ctx.strokeStyle = isVortex ? 'rgba(52, 211, 153, 0.35)' : 'rgba(0, 255, 157, 0.16)';
+    ctx.lineWidth = isVortex ? 1.8 : 1.4;
     ctx.setLineDash([8, 10]);
-    ctx.lineDashOffset = -this.bgTime * 22;
+    ctx.lineDashOffset = -this.bgTime * (isVortex ? 42 : 22);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -1093,9 +1450,8 @@ export class ArenaRenderer {
     }
   }
 
-  private drawTopHud(ctx: CanvasRenderingContext2D, session: RunSession): void {
+  private drawTopHud(ctx: CanvasRenderingContext2D, session: RunSession, timeScale: 1 | 2): void {
     ctx.save();
-    // Top bar backing
     ctx.fillStyle = 'rgba(5, 10, 22, 0.92)';
     ctx.fillRect(0, 0, VIRTUAL_WIDTH, HUD_TOP_HEIGHT);
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.28)';
@@ -1105,11 +1461,11 @@ export class ArenaRenderer {
     ctx.lineTo(VIRTUAL_WIDTH, HUD_TOP_HEIGHT);
     ctx.stroke();
 
-    // Left HUD: Core Integrity Bar
+    // Core Integrity Bar
     const hpRatio = clamp(session.coreHp / Math.max(1, session.coreMaxHp), 0, 1);
-    const barX = 32;
+    const barX = 28;
     const barY = 36;
-    const barW = 240;
+    const barW = 225;
     const barH = 22;
 
     ctx.font = "800 12px 'JetBrains Mono', Consolas, monospace";
@@ -1131,74 +1487,120 @@ export class ArenaRenderer {
     ctx.textAlign = 'center';
     ctx.fillText(`${Math.ceil(session.coreHp)} / ${session.coreMaxHp}`, barX + barW * 0.5, barY + barH * 0.5 + 1);
 
-    // Energy (Watts) pill
+    this.drawHudStatPill(ctx, 272, 16, 176, 50, 'ENERGY (WATTS)', `${Math.floor(session.energy)} ⚡`, PALETTE.cyan);
     this.drawHudStatPill(
       ctx,
-      300,
+      462,
       16,
-      195,
-      50,
-      'ENERGY (WATTS)',
-      `${Math.floor(session.energy)} ⚡`,
-      PALETTE.cyan
-    );
-
-    // Data Bits pill
-    this.drawHudStatPill(
-      ctx,
-      512,
-      16,
-      195,
+      176,
       50,
       'DATA BITS',
       `${formatCompactNumber(session.bitsCollected)} ◆`,
       PALETTE.emerald
     );
+    this.drawHudStatPill(ctx, 652, 16, 134, 50, 'LIVE DPS', `${Math.round(session.currentDps)}/s`, PALETTE.amber);
 
-    // Powered Nodes pill
-    this.drawHudStatPill(
-      ctx,
-      724,
-      16,
-      142,
-      50,
-      'ONLINE NODES',
-      `${session.poweredNodeCount}`,
-      PALETTE.magenta
-    );
-
-    // Center Countdown Timer + Phase Bar
-    const cx = VIRTUAL_WIDTH * 0.5 + 65;
+    // Center Timer / Boss Phase Clock
+    const cx = 965;
+    const activeBoss = session.getActiveBoss();
     const progress = clamp(session.elapsed / RUN_DURATION_SECONDS, 0, 1);
 
-    ctx.font = "900 32px 'JetBrains Mono', Consolas, monospace";
-    ctx.fillStyle = session.timeRemaining <= 20 ? PALETTE.emerald : PALETTE.white;
+    ctx.font = "900 31px 'JetBrains Mono', Consolas, monospace";
+    ctx.fillStyle = activeBoss
+      ? PALETTE.crimson
+      : session.timeRemaining <= 15
+        ? PALETTE.amber
+        : PALETTE.white;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(formatTimeMMSS(session.timeRemaining), cx, 31);
+    ctx.fillText(activeBoss ? 'BOSS FIGHT' : formatTimeMMSS(session.timeRemaining), cx, 30);
 
     ctx.font = "800 11px 'JetBrains Mono', Consolas, monospace";
-    ctx.fillStyle = PALETTE.cyan;
-    ctx.fillText(session.waveDirector.phaseLabel, cx, 57);
+    ctx.fillStyle = activeBoss ? PALETTE.crimson : PALETTE.cyan;
+    ctx.fillText(session.waveDirector.phaseLabel, cx, 56);
 
-    // Progress bar under timer
-    const pw = 230;
+    const pw = 240;
     ctx.fillStyle = 'rgba(0, 240, 255, 0.14)';
-    ctx.fillRect(cx - pw * 0.5, 69, pw, 5);
-    ctx.fillStyle = PALETTE.cyan;
-    ctx.fillRect(cx - pw * 0.5, 69, pw * progress, 5);
+    ctx.fillRect(cx - pw * 0.5, 68, pw, 5);
+    ctx.fillStyle = activeBoss ? PALETTE.crimson : PALETTE.cyan;
+    ctx.fillRect(cx - pw * 0.5, 68, pw * progress, 5);
 
-    // Purged counter to right of timer (leaves room for top-right DOM utility buttons)
-    this.drawHudStatPill(
-      ctx,
-      1182,
-      16,
-      166,
-      50,
-      'PURGED',
-      `${session.enemiesPurged}`,
-      PALETTE.amber
+    // Milestone tick notches at 0:45 (25%) and 1:30 (50%)
+    ctx.fillStyle = PALETTE.lime;
+    ctx.fillRect(cx - pw * 0.5 + pw * 0.25 - 1, 66, 2, 9);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillRect(cx - pw * 0.5 + pw * 0.5 - 1, 66, 2, 9);
+
+    // 2X Speed indicator pill right next to clock
+    if (timeScale === 2) {
+      ctx.fillStyle = 'rgba(255, 184, 0, 0.2)';
+      ctx.fillRect(cx + 132, 20, 82, 28);
+      ctx.strokeStyle = PALETTE.amber;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(cx + 132, 20, 82, 28);
+      ctx.font = "900 14px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fillText('» 2X', cx + 173, 35);
+    }
+
+    ctx.restore();
+  }
+
+  private drawBossPhaseBar(ctx: CanvasRenderingContext2D, session: RunSession): void {
+    const boss = session.getActiveBoss();
+    if (!boss) return;
+
+    const w = 660;
+    const h = 24;
+    const x = VIRTUAL_WIDTH * 0.5 - w * 0.5;
+    const y = 94;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 5, 14, 0.92)';
+    ctx.fillRect(x - 10, y - 24, w + 20, h + 38);
+    ctx.strokeStyle = PALETTE.crimson;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(x - 10, y - 24, w + 20, h + 38);
+
+    const phaseName =
+      boss.bossPhase === 1
+        ? 'PHASE I: FIREWALL SHELL'
+        : boss.bossPhase === 2
+          ? 'PHASE II: SWARM CORE'
+          : 'PHASE III: OVERCLOCK MELTDOWN';
+
+    ctx.font = "900 13px 'JetBrains Mono', Consolas, monospace";
+    ctx.fillStyle = PALETTE.crimson;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`OMEGA DAEMON // ${phaseName}`, x, y - 10);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = PALETTE.white;
+    ctx.fillText(
+      `${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp} HP${boss.armor > 0 ? ` (+${Math.ceil(boss.armor)} SHD)` : ''}`,
+      x + w,
+      y - 10
     );
+
+    // HP Bar
+    const hpRatio = clamp(boss.hp / boss.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = boss.bossPhase === 3 ? '#ff1744' : boss.bossPhase === 2 ? PALETTE.magenta : PALETTE.crimson;
+    ctx.fillRect(x, y, w * hpRatio, h);
+
+    // Armor Overlay Bar
+    if (boss.armor > 0 && boss.maxArmor > 0) {
+      const shRatio = clamp(boss.armor / boss.maxArmor, 0, 1);
+      ctx.fillStyle = '#38f8ff';
+      ctx.fillRect(x, y + h - 5, w * shRatio, 5);
+    }
+
+    // Phase Threshold Notches (33% & 66%)
+    ctx.fillStyle = PALETTE.white;
+    ctx.fillRect(x + w * 0.33 - 1, y - 2, 2, h + 4);
+    ctx.fillRect(x + w * 0.66 - 1, y - 2, 2, h + 4);
 
     ctx.restore();
   }
@@ -1225,7 +1627,7 @@ export class ArenaRenderer {
     ctx.fillStyle = PALETTE.textMuted;
     ctx.fillText(label, x + 12, y + 15);
 
-    ctx.font = "900 20px 'JetBrains Mono', Consolas, monospace";
+    ctx.font = "900 19px 'JetBrains Mono', Consolas, monospace";
     ctx.fillStyle = accent;
     ctx.fillText(value, x + 12, y + 36);
   }
@@ -1235,38 +1637,47 @@ export class ArenaRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const bannerY = session.getActiveBoss() ? 166 : 118;
+
     if (session.bossBannerTimer > 0) {
       const alpha = Math.min(1, session.bossBannerTimer);
       const pulse = 0.72 + 0.28 * Math.sin(this.bgTime * 14);
+      const toneColor =
+        session.bossBannerTone === 'swarm'
+          ? PALETTE.lime
+          : session.bossBannerTone === 'elite'
+            ? PALETTE.amber
+            : PALETTE.crimson;
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = 'rgba(42, 6, 18, 0.92)';
-      ctx.fillRect(VIRTUAL_WIDTH * 0.5 - 380, 102, 760, 48);
-      ctx.strokeStyle = `rgba(255, 51, 102, ${pulse})`;
+      ctx.fillStyle = 'rgba(14, 10, 22, 0.94)';
+      ctx.fillRect(VIRTUAL_WIDTH * 0.5 - 390, bannerY - 22, 780, 44);
+      ctx.strokeStyle = toneColor;
+      ctx.globalAlpha = alpha * pulse;
       ctx.lineWidth = 2.4;
-      ctx.strokeRect(VIRTUAL_WIDTH * 0.5 - 380, 102, 760, 48);
+      ctx.strokeRect(VIRTUAL_WIDTH * 0.5 - 390, bannerY - 22, 780, 44);
 
-      ctx.font = "900 21px 'JetBrains Mono', Consolas, monospace";
-      ctx.fillStyle = PALETTE.crimson;
-      ctx.fillText(session.bossBannerText, VIRTUAL_WIDTH * 0.5, 126);
+      ctx.globalAlpha = alpha;
+      ctx.font = "900 20px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = toneColor;
+      ctx.fillText(session.bossBannerText, VIRTUAL_WIDTH * 0.5, bannerY);
     } else if (session.statusHintTimer > 0) {
       const alpha = Math.min(1, session.statusHintTimer);
       ctx.globalAlpha = alpha;
-      ctx.font = "800 14px 'JetBrains Mono', Consolas, monospace";
+      ctx.font = "800 13px 'JetBrains Mono', Consolas, monospace";
       const tw = ctx.measureText(session.statusHintText).width + 36;
       ctx.fillStyle = 'rgba(7, 15, 32, 0.9)';
-      ctx.fillRect(VIRTUAL_WIDTH * 0.5 - tw * 0.5, 104, tw, 32);
+      ctx.fillRect(VIRTUAL_WIDTH * 0.5 - tw * 0.5, bannerY - 16, tw, 30);
       ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
       ctx.lineWidth = 1.4;
-      ctx.strokeRect(VIRTUAL_WIDTH * 0.5 - tw * 0.5, 104, tw, 32);
+      ctx.strokeRect(VIRTUAL_WIDTH * 0.5 - tw * 0.5, bannerY - 16, tw, 30);
       ctx.fillStyle = PALETTE.textMain;
-      ctx.fillText(session.statusHintText, VIRTUAL_WIDTH * 0.5, 120);
+      ctx.fillText(session.statusHintText, VIRTUAL_WIDTH * 0.5, bannerY - 1);
     }
     ctx.restore();
   }
 
   private drawBottomDock(ctx: CanvasRenderingContext2D, session: RunSession): void {
     ctx.save();
-    // Dock container
     ctx.fillStyle = 'rgba(5, 10, 22, 0.95)';
     ctx.fillRect(0, DOCK_TOP_Y, VIRTUAL_WIDTH, DOCK_HEIGHT);
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.3)';
@@ -1276,17 +1687,12 @@ export class ArenaRenderer {
     ctx.lineTo(VIRTUAL_WIDTH, DOCK_TOP_Y);
     ctx.stroke();
 
-    // 4 Node Cards
     for (let i = 0; i < session.dockCards.length; i++) {
       const card = session.dockCards[i];
       const bp = NODE_BLUEPRINTS[card.kind];
       const affordable = session.energy >= bp.cost;
       const isArmed = session.draggingNode?.kind === card.kind;
-      const isHovered =
-        session.pointerX >= card.x &&
-        session.pointerX <= card.x + card.w &&
-        session.pointerY >= card.y &&
-        session.pointerY <= card.y + card.h;
+      const isHovered = session.hoverDockKind === card.kind;
 
       ctx.fillStyle = isArmed
         ? `${bp.color}26`
@@ -1305,7 +1711,6 @@ export class ArenaRenderer {
       ctx.lineWidth = isArmed || isHovered ? 2.2 : 1.4;
       ctx.strokeRect(card.x, card.y, card.w, card.h);
 
-      // Hotkey pill
       ctx.fillStyle = 'rgba(0, 240, 255, 0.14)';
       ctx.fillRect(card.x + 10, card.y + 10, 24, 22);
       ctx.font = "900 13px 'JetBrains Mono', Consolas, monospace";
@@ -1314,10 +1719,14 @@ export class ArenaRenderer {
       ctx.textBaseline = 'middle';
       ctx.fillText(bp.hotkey, card.x + 22, card.y + 21);
 
-      // Mini procedural node icon
-      this.drawDockMiniIcon(ctx, card.x + 56, card.y + 62, card.kind, affordable ? bp.color : PALETTE.unpowered);
+      this.drawDockMiniIcon(
+        ctx,
+        card.x + 56,
+        card.y + 62,
+        card.kind,
+        affordable ? bp.color : PALETTE.unpowered
+      );
 
-      // Title, cost, tagline
       ctx.textAlign = 'left';
       ctx.font = "900 17px 'JetBrains Mono', Consolas, monospace";
       ctx.fillStyle = affordable ? PALETTE.white : PALETTE.textMuted;
@@ -1332,7 +1741,6 @@ export class ArenaRenderer {
       ctx.fillText(bp.tagline, card.x + 92, card.y + 88);
     }
 
-    // Right side of Dock: Selected Node Inspector OR Controls Guide
     const panelX = 1120;
     const panelY = DOCK_TOP_Y + 14;
     const panelW = 768;
@@ -1380,7 +1788,6 @@ export class ArenaRenderer {
         panelY + 49
       );
 
-      // Action Buttons
       for (let i = 0; i < session.inspectorButtons.length; i++) {
         const btn = session.inspectorButtons[i];
         const hov =
@@ -1411,18 +1818,153 @@ export class ArenaRenderer {
       ctx.textBaseline = 'middle';
       ctx.font = "900 15px 'JetBrains Mono', Consolas, monospace";
       ctx.fillStyle = PALETTE.cyan;
-      ctx.fillText('TACTICAL CIRCUIT CONTROLS', panelX + 20, panelY + 28);
+      ctx.fillText('TACTICAL SHORTCUTS & CONTROLS', panelX + 20, panelY + 26);
 
       ctx.font = "600 13px 'JetBrains Mono', Consolas, monospace";
       ctx.fillStyle = PALETTE.textMain;
-      ctx.fillText('• DRAG NODE (or Keys 1-4) → Drop onto Grid Cell', panelX + 20, panelY + 56);
-      ctx.fillText('• DRAG FROM CORE / POWERED NODE → Wire to power up', panelX + 20, panelY + 80);
-      ctx.fillText('• HOVER CURSOR over Data Bits to magnet-collect', panelX + 20, panelY + 102);
+      ctx.fillText('• KEYS 1-4: Quick-Build on hovered tile (or Drag Card)', panelX + 20, panelY + 54);
+      ctx.fillText('• DRAG CORE / NODE → Connect glowing power wires', panelX + 20, panelY + 78);
+      ctx.fillText('• SPACE: Cycle 2x Speed / Pause  •  P: Instant Pause', panelX + 20, panelY + 101);
 
       ctx.fillStyle = PALETTE.textMuted;
-      ctx.fillText('• CLICK NODE: Overclock (E)', panelX + 465, panelY + 56);
-      ctx.fillText('• RIGHT-CLICK NODE: Salvage 75%', panelX + 465, panelY + 80);
-      ctx.fillText('• RIGHT-CLICK WIRE: Cut cable', panelX + 465, panelY + 102);
+      ctx.fillText('• HOVER ANY NODE: Live DPS', panelX + 492, panelY + 54);
+      ctx.fillText('• CLICK NODE: Overclock [E]', panelX + 492, panelY + 78);
+      ctx.fillText('• RIGHT-CLICK: Salvage/Cut', panelX + 492, panelY + 101);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Smoothly interpolated glassmorphic hover tooltip displaying exact DPS & stat math.
+   */
+  private drawSmoothHoverTooltip(
+    ctx: CanvasRenderingContext2D,
+    session: RunSession,
+    dt: number
+  ): void {
+    const targetData = session.getHoveredTooltip();
+    const fadeSpeed = 9.5;
+
+    if (targetData) {
+      this.cachedTooltip = targetData;
+      this.tooltipAlpha = Math.min(1, this.tooltipAlpha + dt * fadeSpeed);
+    } else {
+      this.tooltipAlpha = Math.max(0, this.tooltipAlpha - dt * fadeSpeed * 1.2);
+      if (this.tooltipAlpha <= 0.01) {
+        this.cachedTooltip = null;
+        return;
+      }
+    }
+
+    const data = this.cachedTooltip;
+    if (!data) return;
+
+    const cardW = 356;
+    const hasFormula = Boolean(data.formula);
+    const hasBadges = Boolean(data.badges && data.badges.length > 0);
+    const cardH = 66 + data.lines.length * 24 + (hasFormula ? 24 : 0) + (hasBadges ? 30 : 0);
+
+    let desiredX = data.anchorX + 58;
+    let desiredY = data.anchorY - cardH * 0.5;
+
+    // Dock tooltips pop centered directly above the card
+    if (data.anchorY >= DOCK_TOP_Y - 24) {
+      desiredX = data.anchorX - cardW * 0.5;
+      desiredY = data.anchorY - cardH - 8;
+    } else if (desiredX + cardW > VIRTUAL_WIDTH - 24) {
+      desiredX = data.anchorX - cardW - 58;
+    }
+
+    desiredX = clamp(desiredX, 18, VIRTUAL_WIDTH - cardW - 18);
+    desiredY = clamp(desiredY, HUD_TOP_HEIGHT + 12, DOCK_TOP_Y - cardH - 10);
+
+    if (this.tooltipAlpha < 0.2) {
+      this.tooltipDrawX = desiredX;
+      this.tooltipDrawY = desiredY + 10;
+    } else {
+      const follow = Math.min(1, dt * 18);
+      this.tooltipDrawX = lerp(this.tooltipDrawX, desiredX, follow);
+      this.tooltipDrawY = lerp(this.tooltipDrawY, desiredY, follow);
+    }
+
+    const tx = this.tooltipDrawX;
+    const ty = this.tooltipDrawY + (1 - this.tooltipAlpha) * 8;
+
+    ctx.save();
+    ctx.globalAlpha = this.tooltipAlpha;
+
+    // Backdrop with subtle glow border
+    ctx.shadowColor = data.accentColor;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = 'rgba(5, 12, 26, 0.96)';
+    ctx.fillRect(tx, ty, cardW, cardH);
+    ctx.shadowBlur = 0;
+
+    ctx.strokeStyle = data.accentColor;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(tx, ty, cardW, cardH);
+
+    // Header
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = "900 15px 'JetBrains Mono', Consolas, monospace";
+    ctx.fillStyle = data.accentColor;
+    ctx.fillText(data.title, tx + 14, ty + 22);
+
+    ctx.font = "700 10px 'JetBrains Mono', Consolas, monospace";
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(data.subtitle, tx + 14, ty + 40);
+
+    // Divider
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tx + 12, ty + 52);
+    ctx.lineTo(tx + cardW - 12, ty + 52);
+    ctx.stroke();
+
+    // Exact Stat Rows
+    let rowY = ty + 68;
+    for (let i = 0; i < data.lines.length; i++) {
+      const row = data.lines[i];
+      ctx.textAlign = 'left';
+      ctx.font = "700 11px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.fillText(row.label, tx + 14, rowY);
+
+      ctx.textAlign = 'right';
+      ctx.font = "900 12px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = row.color ?? PALETTE.textMain;
+      ctx.fillText(row.value, tx + cardW - 14, rowY);
+      rowY += 24;
+    }
+
+    if (data.formula) {
+      ctx.textAlign = 'left';
+      ctx.font = "700 10px 'JetBrains Mono', Consolas, monospace";
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.75)';
+      ctx.fillText(`MATH: ${data.formula}`, tx + 14, rowY + 2);
+      rowY += 24;
+    }
+
+    if (data.badges && data.badges.length > 0) {
+      let bx = tx + 14;
+      ctx.font = "800 10px 'JetBrains Mono', Consolas, monospace";
+      for (let i = 0; i < data.badges.length; i++) {
+        const badge = data.badges[i];
+        const bw = ctx.measureText(badge).width + 12;
+        if (bx + bw > tx + cardW - 10) break;
+        ctx.fillStyle = `${data.accentColor}28`;
+        ctx.fillRect(bx, rowY - 7, bw, 18);
+        ctx.strokeStyle = `${data.accentColor}88`;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, rowY - 7, bw, 18);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText(badge, bx + 6, rowY + 2);
+        bx += bw + 6;
+      }
     }
 
     ctx.restore();

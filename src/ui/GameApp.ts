@@ -18,9 +18,9 @@ import { ToastRenderer } from './ToastRenderer';
 /**
  * Root game application orchestrating:
  * - Responsive 16:9 letterboxed stage + devicePixelRatio scaling
- * - 60Hz / 144Hz delta-time independent game loop
+ * - Deterministic 1x / 2x delta-time independent game loop
  * - Screen state machine (Title -> Playing -> Summary -> Motherboard)
- * - PlatformBridge lifecycle hooks (save, achievements, ad-break / tab-visibility pause)
+ * - Keyboard shortcuts (1-4 Quick-Build, Space cycles 1x -> 2x -> Pause, P Pause, F Fullscreen)
  */
 export class GameApp {
   private readonly stage: HTMLElement;
@@ -44,6 +44,7 @@ export class GameApp {
   private screen: ScreenState = 'title';
   private paused = false;
   private pauseReason: string | null = null;
+  private timeScale: 1 | 2 = 1;
   private lastSummary: RunSummary | null = null;
 
   private rafId = 0;
@@ -105,7 +106,8 @@ export class GameApp {
       onOpenMotherboard: () => this.openMotherboard(),
       onReturnTitle: () => this.openTitle(),
       onTogglePause: () => this.togglePause(),
-      onAbortRunToMotherboard: () => this.abortRunAndBankBits(),
+      onToggleSpeed: () => this.toggleSpeed(),
+      onAbortRunToSummary: () => this.abortRunAndShowSummary(),
       onToggleFullscreen: () => void this.toggleFullscreen(),
       onQuitToDesktop: () => this.platform.quitToDesktop(),
       onSettingsChanged: (settings) => this.updateSettings(settings),
@@ -191,7 +193,6 @@ export class GameApp {
 
     this.stage.style.width = `${displayW}px`;
     this.stage.style.height = `${displayH}px`;
-    // Scale DOM overlay font-size cleanly with stage width (16px baseline at 1280px)
     const uiScale = Math.max(10, Math.min(26, (displayW / 1280) * 16));
     this.stage.style.setProperty('--ui-scale', `${uiScale.toFixed(2)}px`);
 
@@ -223,11 +224,16 @@ export class GameApp {
       if (this.paused || this.overlay.isModalOpen()) {
         return;
       }
+
       const simDt = this.camera.step(rawDt);
       if (simDt > 0) {
-        this.session.update(simDt);
-        this.particles.update(simDt);
-        this.floatingText.update(simDt);
+        // Deterministic sub-stepping at 2x speed prevents projectile tunneling!
+        for (let step = 0; step < this.timeScale; step++) {
+          if (this.session.finished) break;
+          this.session.update(simDt);
+          this.particles.update(simDt);
+          this.floatingText.update(simDt);
+        }
       }
     } else if (this.screen === 'motherboard') {
       this.particles.update(rawDt);
@@ -242,7 +248,7 @@ export class GameApp {
     if (this.screen === 'title') {
       this.arenaRenderer.renderTitleBackdrop(ctx, rawDt);
     } else if (this.screen === 'playing' || this.screen === 'summary') {
-      const renderDt = this.paused || this.screen === 'summary' ? 0 : rawDt;
+      const renderDt = this.paused || this.screen === 'summary' ? 0 : rawDt * this.timeScale;
       this.arenaRenderer.renderRun(
         ctx,
         this.session,
@@ -250,7 +256,8 @@ export class GameApp {
         this.floatingText,
         this.camera,
         renderDt,
-        this.saveManager.getData().tutorialWiredOnce
+        this.saveManager.getData().tutorialWiredOnce,
+        this.timeScale
       );
     } else if (this.screen === 'motherboard') {
       this.motherboardRenderer.render(
@@ -273,6 +280,7 @@ export class GameApp {
     this.screen = 'playing';
     this.paused = false;
     this.pauseReason = null;
+    this.timeScale = 1;
     this.lastSummary = null;
     this.session.startNewRun();
     this.platform.gameplayStart();
@@ -285,10 +293,11 @@ export class GameApp {
     this.screen = 'summary';
     this.paused = false;
     this.pauseReason = null;
+    this.timeScale = 1;
     this.syncOverlay();
   }
 
-  private abortRunAndBankBits(): void {
+  private abortRunAndShowSummary(): void {
     if (this.screen !== 'playing') return;
     this.platform.gameplayStop();
     const save = this.saveManager.getData();
@@ -301,9 +310,12 @@ export class GameApp {
     );
     void this.saveManager.save();
 
+    this.lastSummary = this.session.buildSummary(false);
     this.paused = false;
     this.pauseReason = null;
-    this.openMotherboard();
+    this.timeScale = 1;
+    this.screen = 'summary';
+    this.syncOverlay();
   }
 
   private openMotherboard(): void {
@@ -324,6 +336,23 @@ export class GameApp {
     this.syncOverlay();
   }
 
+  private toggleSpeed(): void {
+    if (this.screen !== 'playing') return;
+    if (this.paused) {
+      this.paused = false;
+      this.pauseReason = null;
+      this.platform.gameplayStart();
+    }
+    this.timeScale = this.timeScale === 1 ? 2 : 1;
+    this.session.showStatusHint(
+      this.timeScale === 2
+        ? 'OVERCLOCK SPEED: 2X ACTIVE (SPACE TO PAUSE)'
+        : 'SIMULATION SPEED: 1X NORMAL',
+      1.8
+    );
+    this.syncOverlay();
+  }
+
   private togglePause(): void {
     if (this.screen !== 'playing') return;
     this.paused = !this.paused;
@@ -335,6 +364,37 @@ export class GameApp {
       this.platform.gameplayStart();
     }
     this.syncOverlay();
+  }
+
+  /**
+   * Smart Space shortcut: cycles cleanly 1x -> 2x -> PAUSED -> 1x.
+   */
+  private handleSpaceShortcut(): void {
+    if (this.screen !== 'playing') return;
+    this.sound.playClick();
+
+    if (this.paused) {
+      this.paused = false;
+      this.pauseReason = null;
+      this.timeScale = 1;
+      this.lastFrameTime = performance.now();
+      this.platform.gameplayStart();
+      this.session.showStatusHint('RESUMED AT 1X SPEED', 1.4);
+      this.syncOverlay();
+      return;
+    }
+
+    if (this.timeScale === 1) {
+      this.timeScale = 2;
+      this.session.showStatusHint('OVERCLOCK SPEED: 2X ACTIVE (SPACE AGAIN TO PAUSE)', 1.8);
+      this.syncOverlay();
+    } else {
+      this.timeScale = 1;
+      this.paused = true;
+      this.pauseReason = null;
+      this.platform.gameplayStop();
+      this.syncOverlay();
+    }
   }
 
   private async toggleFullscreen(): Promise<void> {
@@ -357,6 +417,7 @@ export class GameApp {
     this.camera.enabled = fresh.settings.screenShake;
     this.screen = 'title';
     this.paused = false;
+    this.timeScale = 1;
     this.lastSummary = null;
     this.syncOverlay();
   }
@@ -366,6 +427,7 @@ export class GameApp {
       screen: this.screen,
       paused: this.paused,
       pauseReason: this.pauseReason,
+      timeScale: this.timeScale,
       isDesktop: this.platform.isDesktop,
       isFullscreen: this.platform.isFullscreen(),
       platformName: this.platform.platformName,
@@ -390,7 +452,7 @@ export class GameApp {
   }
 
   private onPointerMove(e: PointerEventPayload): void {
-    if (this.screen === 'playing' && !this.paused) {
+    if (this.screen === 'playing') {
       this.session.handlePointerMove(e.x, e.y);
     } else if (this.screen === 'motherboard') {
       const hit = this.motherboardRenderer.updateHover(e.x, e.y);
@@ -436,9 +498,11 @@ export class GameApp {
     }
 
     if (this.screen === 'playing') {
-      if (this.session.handleHotkey(code)) return;
+      if (!this.paused && this.session.handleHotkey(code)) return;
 
-      if (code === 'Space' || code === 'KeyP' || code === 'Escape') {
+      if (code === 'Space') {
+        this.handleSpaceShortcut();
+      } else if (code === 'KeyP' || code === 'Escape') {
         this.togglePause();
       }
     }
@@ -453,20 +517,20 @@ export class GameApp {
 
     if (!isUpgradeUnlocked(def, save.upgrades)) {
       this.sound.playError();
-      this.floatingText.spawn(def.x, def.y - 46, 'LOCKED', PALETTE.crimson, 16, false, 0.8);
+      this.floatingText.spawn(def.x, def.y - 42, 'LOCKED', PALETTE.crimson, 16, false, 0.8);
       return;
     }
 
     if (currentLevel >= def.maxLevel) {
       this.sound.playClick();
-      this.floatingText.spawn(def.x, def.y - 46, 'MAXED', PALETTE.emerald, 16, false, 0.8);
+      this.floatingText.spawn(def.x, def.y - 42, 'MAXED', PALETTE.emerald, 16, false, 0.8);
       return;
     }
 
     const cost = getUpgradeCost(def, currentLevel);
     if (save.dataBits < cost) {
       this.sound.playError();
-      this.floatingText.spawn(def.x, def.y - 46, `NEED ${cost} ◆`, PALETTE.crimson, 16, false, 0.85);
+      this.floatingText.spawn(def.x, def.y - 42, `NEED ${cost} ◆`, PALETTE.crimson, 16, false, 0.85);
       return;
     }
 
@@ -475,16 +539,16 @@ export class GameApp {
     void this.saveManager.save();
 
     this.sound.playUpgrade();
-    this.particles.emitBurst(def.x, def.y, def.color, 26, 80, 290, 2.8, 5.5, 'diamond');
+    this.particles.emitBurst(def.x, def.y, def.color, 28, 85, 310, 2.8, 5.5, 'diamond');
     this.particles.emitBurst(def.x, def.y, PALETTE.white, 10, 60, 210, 2, 4, 'spark');
     this.floatingText.spawn(
       def.x,
-      def.y - 52,
-      `LVL ${currentLevel + 1} INSTALLED!`,
+      def.y - 48,
+      def.isSynergy ? `★ SYNERGY LVL ${currentLevel + 1}!` : `LVL ${currentLevel + 1} INSTALLED!`,
       def.color,
       20,
       true,
-      1.05
+      1.1
     );
 
     this.achievements.onMotherboardUpgradePurchased();

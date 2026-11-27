@@ -3,9 +3,9 @@ export type ScreenState = 'title' | 'playing' | 'summary' | 'motherboard';
 export type NodeKind = 'core' | 'turret' | 'amplifier' | 'miner' | 'splitter';
 export type PlaceableNodeKind = Exclude<NodeKind, 'core'>;
 
-export type EnemyKind = 'glitch' | 'trojan' | 'worm' | 'phage' | 'daemon';
+export type EnemyKind = 'glitch' | 'minibug' | 'trojan' | 'worm' | 'phage' | 'elite' | 'omega_boss';
 
-export type UpgradeId =
+export type BaseUpgradeId =
   | 'fireRate'
   | 'damage'
   | 'chainLightning'
@@ -18,6 +18,24 @@ export type UpgradeId =
   | 'bitMultiplier'
   | 'coreHp'
   | 'coreNova';
+
+export type SynergyUpgradeId =
+  | 'ampOvercharge'
+  | 'critMissiles'
+  | 'chainStorm'
+  | 'wireLaser'
+  | 'splitterPrism'
+  | 'ampSupernova'
+  | 'magnetVortex'
+  | 'minerDrones'
+  | 'bitDetonation'
+  | 'coreOrbitals'
+  | 'novaStun'
+  | 'overclockBeam';
+
+export type UpgradeId = BaseUpgradeId | SynergyUpgradeId;
+
+export type DamageSourceKey = 'turrets' | 'chain' | 'synergies' | 'coreAndSplitters';
 
 export type AchievementId =
   | 'FIRST_LINK'
@@ -80,6 +98,8 @@ export interface Enemy {
   radius: number;
   hp: number;
   maxHp: number;
+  armor: number;
+  maxArmor: number;
   speed: number;
   coreDamage: number;
   bitReward: number;
@@ -89,7 +109,13 @@ export interface Enemy {
   flashTimer: number;
   slowTimer: number;
   slowFactor: number;
+  stunTimer: number;
+  resonanceTimer: number;
   isBoss: boolean;
+  bossPhase: 1 | 2 | 3;
+  bossActionTimer: number;
+  bossOrbitAngle: number;
+  bossOrbitDir: number;
 }
 
 export interface Projectile {
@@ -108,6 +134,65 @@ export interface Projectile {
   chainRemaining: number;
   pierceRemaining: number;
   sourceNodeId: string;
+  overcharged: boolean;
+  refracted: boolean;
+  visitedNodeIds: string[];
+  hitEnemyIds: number[];
+}
+
+export interface HomingMissile {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  life: number;
+  targetEnemyId: number | null;
+  color: string;
+  trail: Vec2[];
+}
+
+export interface IonField {
+  x: number;
+  y: number;
+  radius: number;
+  dps: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+}
+
+export interface HarvesterDrone {
+  ownerNodeId: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  orbitPhase: number;
+  zapCooldown: number;
+}
+
+export interface HyperbeamEffect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
+  width: number;
+  color: string;
+}
+
+export interface BossBolt {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  radius: number;
+  life: number;
 }
 
 export interface LightningArc {
@@ -149,6 +234,8 @@ export interface UpgradeDefinition {
   id: UpgradeId;
   name: string;
   branch: 'offense' | 'network' | 'economy' | 'defense';
+  isSynergy?: boolean;
+  synergyTag?: string;
   color: string;
   maxLevel: number;
   baseCost: number;
@@ -196,12 +283,28 @@ export interface SaveDataV1 {
   tutorialWiredOnce: boolean;
 }
 
+export interface DamageBreakdown {
+  turrets: number;
+  chain: number;
+  synergies: number;
+  coreAndSplitters: number;
+}
+
 export interface RunSummary {
   victory: boolean;
   timeSurvived: number;
   enemiesPurged: number;
+  miniBugsPurged: number;
+  elitesPurged: number;
   bossesDefeated: number;
+  bossPhaseReached: number;
   critsLanded: number;
+  totalShotsHit: number;
+  totalDamageDealt: number;
+  peakDps: number;
+  averageDps: number;
+  highestHit: number;
+  damageBreakdown: DamageBreakdown;
   bitsCollected: number;
   victoryBonusBits: number;
   totalBitsEarned: number;
@@ -232,4 +335,38 @@ export interface ComputedMetaBonuses {
   coreMaxHp: number;
   coreNovaDamage: number;
   overclockDiscount: number;
+
+  // 12 Gameplay-Transforming Synergy Bonuses
+  ampOverchargeLevel: number;
+  ampOverchargeChain: number;
+  ampOverchargeDmgMult: number;
+  critMissilesCount: number;
+  critMissileDmgMult: number;
+  chainStormLevel: number;
+  chainStormDps: number;
+  wireLaserDps: number;
+  splitterPrismBeams: number;
+  ampHarmonicLevel: number;
+  ampHarmonicInterval: number;
+  magnetVortexDps: number;
+  magnetVortexSlow: number;
+  minerDroneCount: number;
+  bitVolatilityDamage: number;
+  coreOrbitalCount: number;
+  coreOrbitalDamage: number;
+  novaStunDuration: number;
+  novaAutoInterval: number;
+  coreHyperbeamLevel: number;
+  coreHyperbeamDamage: number;
+}
+
+export interface HoverTooltipData {
+  title: string;
+  subtitle: string;
+  accentColor: string;
+  anchorX: number;
+  anchorY: number;
+  lines: { label: string; value: string; color?: string }[];
+  formula?: string;
+  badges?: string[];
 }
