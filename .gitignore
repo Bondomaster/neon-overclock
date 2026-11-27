@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Production build
+dist/
+
+# Local environment & logs
+*.local
+*.log
+npm-debug.log*
+
+# Editor / OS metadata
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

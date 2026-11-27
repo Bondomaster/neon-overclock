@@ -1,0 +1,17 @@
+{
+  "name": "neon-overclock",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NEON OVERCLOCK — 60 FPS Zero-Asset Incremental Node Roguelike built for Web Portals & Steam (Tauri/Electron)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}
